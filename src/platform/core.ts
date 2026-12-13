@@ -1,0 +1,157 @@
+/**
+ * local-transcript-core transport. The desktop shell forwards `core_call` /
+ * `core_call_raw` to the core's socket; the core records, stores and
+ * transcribes (see the core repo's `ltc api`).
+ *
+ * The screens still speak the desktop shell's command names
+ * (`native_recorder_start`, `server_db_get`, …). While they move onto
+ * `@lt/core`, `routeToCore` translates every command the core owns into its
+ * API method; anything else is still answered by the shell itself.
+ *
+ * Core mode is detected once at startup (`detectCore`): a shell without
+ * `core_call` (an older build, or the Playwright mocks of the old commands)
+ * keeps the in-webview path.
+ */
+
+interface TauriInternals {
+  invoke: <T>(
+    cmd: string,
+    args?: Record<string, unknown> | Uint8Array,
+    options?: { headers?: Record<string, string> },
+  ) => Promise<T>;
+}
+
+function internals(): TauriInternals | null {
+  if (typeof window === 'undefined') return null;
+  const t = (window as unknown as { __TAURI_INTERNALS__?: Partial<TauriInternals> }).__TAURI_INTERNALS__;
+  return t && typeof t.invoke === 'function' ? (t as TauriInternals) : null;
+}
+
+let coreMode = false;
+
+/** True when the core does the work (decided by `detectCore`). */
+export function isCoreApp(): boolean {
+  return coreMode;
+}
+
+/** For tests. */
+export function setCoreMode(on: boolean): void {
+  coreMode = on;
+}
+
+/** Ask the shell for the core once; starts it when needed (the shell does). */
+export async function detectCore(): Promise<boolean> {
+  const t = internals();
+  if (!t) return (coreMode = false);
+  try {
+    const hello = await t.invoke<{ name?: string }>('core_call', { method: 'core.hello', params: {} });
+    coreMode = hello?.name === 'local-transcript-core';
+  } catch {
+    coreMode = false;
+  }
+  return coreMode;
+}
+
+/** Call a core method; returns its result. */
+export async function coreCall<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  const t = internals();
+  if (!t) throw new Error('Not running in the desktop app');
+  return t.invoke<T>('core_call', { method, params });
+}
+
+/** Call a core method with binary parts; resolves to the reply's bytes. */
+export async function coreCallRaw(
+  method: string,
+  params: Record<string, unknown> = {},
+  body: Uint8Array = new Uint8Array(0),
+): Promise<ArrayBuffer> {
+  const t = internals();
+  if (!t) throw new Error('Not running in the desktop app');
+  return t.invoke<ArrayBuffer>('core_call_raw', body, {
+    headers: { 'x-method': method, 'x-params': encodeURIComponent(JSON.stringify(params)) },
+  });
+}
+
+type Args = Record<string, unknown> | undefined;
+type Route = (args: Args) => Promise<unknown>;
+
+const call = (method: string, pick?: (a: Record<string, unknown>) => Record<string, unknown>): Route =>
+  (args) => coreCall(method, pick ? pick(args ?? {}) : (args ?? {}));
+
+/** Root of the meeting-folder mirror (still written by the shell). */
+async function mirrorRoot(): Promise<string | null> {
+  const t = internals();
+  if (!t) return null;
+  return t.invoke<string>('native_storage_dir').catch(() => null);
+}
+
+function joinPath(root: string, rel: string): string {
+  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/';
+  return root.replace(/[\\/]+$/, '') + sep + rel.split(/[\\/]+/).join(sep);
+}
+
+/** The shell's command names the core answers, and how. */
+export const CORE_ROUTES: Record<string, Route> = {
+  // storage (server edition's contract, kept by the core)
+  server_db_get: call('db.get'),
+  server_db_get_all: call('db.getAll'),
+  server_db_get_by_index: call('db.getByIndex'),
+  server_db_put: call('db.put'),
+  server_db_delete: call('db.delete'),
+  server_db_patch: call('db.patch'),
+  server_db_put_if_unchanged: call('db.putIfUnchanged'),
+  server_db_commit_transcript: call('db.commitTranscript'),
+  server_db_set_segment_speakers: call('db.setSegmentSpeakers'),
+  server_db_delete_meeting: call('db.deleteMeeting'),
+  native_recording_write: call('recordings.writeChunk'),
+  native_recording_write_meta: call('recordings.writeMeta'),
+  native_recording_read_meta: call('recordings.readMeta'),
+  native_recording_list: call('recordings.list'),
+  native_recording_read: (a) => coreCallRaw('recordings.read', { meetingId: a?.meetingId, track: a?.track ?? '' }),
+  native_recording_delete: call('recordings.delete'),
+  native_settings_load: () => coreCall('settings.get'),
+  native_settings_set: call('settings.set'),
+  // recording
+  native_recorder_devices: call('recording.devices'),
+  native_recorder_start: async (a) => {
+    const r = { ...((a?.request as Record<string, unknown>) ?? {}) };
+    if (typeof r.mirrorPath === 'string' && r.mirrorPath) {
+      const root = await mirrorRoot();
+      r.mirrorPath = root ? joinPath(root, r.mirrorPath) : null;
+    }
+    return coreCall('recording.start', r);
+  },
+  native_recorder_pause: call('recording.pause'),
+  native_recorder_resume: call('recording.resume'),
+  native_recorder_retry: call('recording.retry'),
+  native_recorder_poll: call('recording.status', (a) => ({ diagnostics: !!a.diagnostics })),
+  native_recorder_live_take: () => coreCallRaw('recording.liveTake'),
+  native_recorder_stop: call('recording.stop'),
+  native_level_monitor_start: call('recording.monitorStart'),
+  native_level_monitor_poll: call('recording.monitorPoll'),
+  native_level_monitor_stop: call('recording.monitorStop'),
+  // transcription + models
+  native_asr_status: call('models.status'),
+  native_asr_models: call('models.list'),
+  native_asr_download_model: call('models.download'),
+  native_asr_download_progress: call('models.progress'),
+  native_asr_transcribe: call('asr.transcribe'),
+  native_asr_cancel: call('asr.cancel'),
+  native_live_transcribe: call('live.transcribe'),
+  native_live_cancel: call('live.cancel'),
+  // speakers
+  native_diarize_status: call('diarize.status'),
+  native_diarize_progress: call('diarize.progress'),
+  native_diarize_cancel: call('diarize.cancel'),
+};
+
+/** Raw-body commands the core answers (`invokeDesktopRaw`). */
+export const CORE_RAW_ROUTES: Record<string, (body: Uint8Array, headers: Record<string, string>) => Promise<unknown>> = {
+  native_audio_decode: (body, h) => coreCallRaw('audio.decode', { rate: Number(h['x-sample-rate'] ?? 16000) }, body),
+  native_diarize_run: async (body, h) => {
+    const speakers = Number(h['x-num-speakers'] ?? 0);
+    // No binary part in the reply: the shell hands back the JSON result.
+    const bytes = await coreCallRaw('diarize.run', speakers > 0 ? { speakers } : {}, body);
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+  },
+};
