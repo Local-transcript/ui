@@ -52,6 +52,11 @@ fn log_line(message: &str) -> String {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// `local-transcribe --cli …` / `local-transcribe tui`: the bundled `ltc`.
+pub fn forward_cli(args: Vec<std::ffi::OsString>) -> i32 {
+    core::forward_cli(args)
+}
+
 pub fn run() {
     // After an update/reset relaunch: let the old instance release the profile.
     relaunch::wait_for_previous_instance();

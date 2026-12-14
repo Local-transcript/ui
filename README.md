@@ -67,6 +67,18 @@ platform model folder (`WHISPER_MODEL_DIR` overrides it).
 > `npm install` must be run with `--ignore-scripts` here (a transitive native
 > dependency fails to build and is not needed at runtime).
 
+### Command line
+
+The app includes the core's command line and terminal UI, no extra install:
+
+```sh
+local-transcribe --cli ls          # any ltc command: record, transcribe, export, …
+local-transcribe tui               # interactive terminal UI
+```
+
+(The AppImage: `./LocalTranscriber_*.AppImage --cli ls`.) The core keeps working after the
+command ends; `local-transcribe --cli --help` lists everything.
+
 ### Platform notes
 
 - **Linux** — full features, including the voxtype GPU-enable button.

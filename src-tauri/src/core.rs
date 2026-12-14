@@ -102,18 +102,22 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<(), String>
 /// Where the core comes from for this app instance.
 pub fn launch_plan(app: &tauri::AppHandle) -> Launch {
     use tauri::Manager;
+    let stage = app.path().app_local_data_dir().ok().map(|d| d.join("core").join(app.package_info().version.to_string()));
+    plan_from(app.path().resource_dir().ok(), stage)
+}
+
+/// The launch plan from plain paths: the bundle's resource folder (for the
+/// diarizer) and the folder an AppImage's core is copied to.
+pub fn plan_from(resource_dir: Option<PathBuf>, stage: Option<PathBuf>) -> Launch {
     let diarize_dir = std::env::var_os("LT_DIARIZE_DIR").map(PathBuf::from).or_else(|| {
-        let d = app.path().resource_dir().ok()?.join("diarize");
+        let d = resource_dir?.join("diarize");
         d.is_dir().then_some(d)
     });
     let launch = Launch { ltcd: ltcd_path(), diarize_dir };
     if crate::proc::bundle_root().is_none() || std::env::var_os("LTCD").is_some() || !launch.ltcd.is_file() {
         return launch;
     }
-    let stage = match app.path().app_local_data_dir() {
-        Ok(d) => d.join("core").join(app.package_info().version.to_string()),
-        Err(_) => return launch,
-    };
+    let Some(stage) = stage else { return launch };
     match stage_out_of_appimage(launch.clone(), &stage) {
         Ok(staged) => staged,
         Err(e) => {
@@ -121,6 +125,74 @@ pub fn launch_plan(app: &tauri::AppHandle) -> Launch {
             launch
         }
     }
+}
+
+/// Tauri's identifier (`tauri.conf.json`), for paths computed without the app.
+const IDENTIFIER: &str = "io.localtranscribe.app";
+
+/// `launch_plan` without a Tauri app (`--cli`): Tauri's resource folder
+/// (`<exe>/../lib/<productName>` in Linux bundles, the exe folder on Windows)
+/// and app-local data folder.
+fn cli_plan() -> Launch {
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
+    let resource_dir = exe_dir.map(|d| {
+        let lib = d.join("../lib/Local Transcribe");
+        if lib.is_dir() { lib } else { d }
+    });
+    let data = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+    };
+    let stage = data.map(|d| d.join(IDENTIFIER).join("core").join(env!("CARGO_PKG_VERSION")));
+    plan_from(resource_dir, stage)
+}
+
+/// `local-transcribe --cli …` / `local-transcribe tui`: start the core the way
+/// the window does (out of the AppImage, with the diarizer), then hand the
+/// terminal to the bundled `ltc`. Returns its exit code.
+pub fn forward_cli(args: Vec<std::ffi::OsString>) -> i32 {
+    #[cfg(windows)]
+    let console = windows_console();
+    let launch = cli_plan();
+    if let Err(e) = tauri::async_runtime::block_on(connect(&launch)) {
+        eprintln!("local-transcribe: {e}");
+        return 3;
+    }
+    let ltc = launch.ltcd.with_file_name(exe_name("ltc"));
+    let mut cmd = crate::proc::command(&ltc);
+    cmd.args(args);
+    #[cfg(windows)]
+    if let Some((input, output, error)) = console {
+        cmd.stdin(input).stdout(output).stderr(error);
+    }
+    match cmd.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("local-transcribe: could not run {}: {e}", ltc.display());
+            3
+        }
+    }
+}
+
+/// The app is a GUI program on Windows: attach to the terminal it was started
+/// from and hand that console to `ltc`.
+#[cfg(windows)]
+fn windows_console() -> Option<(std::process::Stdio, std::process::Stdio, std::process::Stdio)> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: plain Win32 call with a constant argument.
+    if unsafe { AttachConsole(ATTACH_PARENT_PROCESS) } == 0 {
+        return None;
+    }
+    let open = |name: &str, write: bool| std::fs::OpenOptions::new().read(!write).write(write).open(name).ok();
+    Some((open("CONIN$", false)?.into(), open("CONOUT$", true)?.into(), open("CONOUT$", true)?.into()))
 }
 
 fn spawn_core(launch: &Launch) -> Result<(), String> {
@@ -282,6 +354,16 @@ fn urlish_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod cli_tests {
+    #[test]
+    fn identifier_matches_the_tauri_config() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], super::IDENTIFIER);
+        assert_eq!(conf["productName"], "Local Transcribe");
+    }
 }
 
 #[cfg(test)]
