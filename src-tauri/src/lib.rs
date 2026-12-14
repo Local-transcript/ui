@@ -64,6 +64,11 @@ pub fn run() {
         .manage(updater::UpdateState::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            use tauri::Manager;
+            app.state::<core::CoreState>().set_app(app.handle().clone());
+            Ok(())
+        })
         // WebKitGTK denies any media request the embedder does not handle, so
         // without this handler getUserMedia/getDisplayMedia always fail inside
         // the desktop shell (the cryptic NotAllowedError). Allow exactly the

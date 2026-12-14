@@ -833,6 +833,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       // Desktop: record in the shell (capture, mix, encode, write — nothing in
       // the webview to tear down at Stop). Falls back to the webview recorder
       // when the shell cannot open the inputs (e.g. system sound on macOS < 14.2).
+      // Start pressed before the device list arrived: ask now, or the
+      // webview recorder would take over for no reason.
+      if (isDesktopApp() && nativeRecordingEnabled() && !nativeDevicesRef.current) {
+        nativeDevicesRef.current = await nativeRecorderDevices().catch(() => null);
+      }
       if (isDesktopApp() && nativeRecordingEnabled() && nativeSupportsMode(nativeDevicesRef.current, mode)) {
         const recorder = new NativeRecorder();
         const saveDisk = getPref('desktop-save-to-disk') !== 'false';

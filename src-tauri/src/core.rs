@@ -16,6 +16,20 @@ use tokio::sync::Mutex;
 #[derive(Default)]
 pub struct CoreState {
     client: Mutex<Option<Arc<Client>>>,
+    app: std::sync::OnceLock<tauri::AppHandle>,
+    launch: tokio::sync::OnceCell<Launch>,
+}
+
+/// How to start the core: the binary, and the speaker-detection runtime it
+/// should use (the app's bundled `diarize/` resource).
+#[derive(Debug, Clone, Default)]
+pub struct Launch {
+    pub ltcd: PathBuf,
+    pub diarize_dir: Option<PathBuf>,
+}
+
+fn exe_name(name: &str) -> String {
+    if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
 }
 
 /// `$LTCD`, else `ltcd` next to this executable (bundled sidecar), else on PATH.
@@ -23,18 +37,97 @@ fn ltcd_path() -> PathBuf {
     if let Some(p) = std::env::var_os("LTCD") {
         return PathBuf::from(p);
     }
-    let name = if cfg!(windows) { "ltcd.exe" } else { "ltcd" };
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from)) {
-        let beside = dir.join(name);
+        let beside = dir.join(exe_name("ltcd"));
         if beside.is_file() {
             return beside;
         }
     }
-    PathBuf::from(name)
+    PathBuf::from(exe_name("ltcd"))
 }
 
-fn spawn_core() -> Result<(), String> {
-    let mut cmd = crate::proc::command(ltcd_path());
+/// Inside an AppImage the bundle is a FUSE mount that disappears when the
+/// window closes — a core started from it would die with it. Copy the core,
+/// the engine and the diarizer to `<stage>` (once per app version) and start
+/// them from there.
+fn stage_out_of_appimage(launch: Launch, stage: &std::path::Path) -> Result<Launch, String> {
+    let src_dir = launch.ltcd.parent().ok_or("ltcd has no folder")?.to_path_buf();
+    std::fs::create_dir_all(stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    for name in ["ltcd", "ltc", "lt-whisper"] {
+        let from = src_dir.join(exe_name(name));
+        if from.is_file() {
+            copy_if_changed(&from, &stage.join(exe_name(name)))?;
+        }
+    }
+    let diarize_dir = match &launch.diarize_dir {
+        Some(d) => {
+            let to = stage.join("diarize");
+            copy_tree(d, &to)?;
+            Some(to)
+        }
+        None => None,
+    };
+    Ok(Launch { ltcd: stage.join(exe_name("ltcd")), diarize_dir })
+}
+
+fn copy_if_changed(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    let len = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    if len(from) == len(to) {
+        return Ok(());
+    }
+    let tmp = to.with_extension("staging");
+    std::fs::copy(from, &tmp).map_err(|e| format!("Could not copy {}: {e}", from.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
+    std::fs::rename(&tmp, to).map_err(|e| format!("Could not place {}: {e}", to.display()))
+}
+
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten() {
+        let path = entry.path();
+        let dest = to.join(entry.file_name());
+        if path.is_dir() {
+            copy_tree(&path, &dest)?;
+        } else {
+            copy_if_changed(&path, &dest)?;
+        }
+    }
+    Ok(())
+}
+
+/// Where the core comes from for this app instance.
+pub fn launch_plan(app: &tauri::AppHandle) -> Launch {
+    use tauri::Manager;
+    let diarize_dir = std::env::var_os("LT_DIARIZE_DIR").map(PathBuf::from).or_else(|| {
+        let d = app.path().resource_dir().ok()?.join("diarize");
+        d.is_dir().then_some(d)
+    });
+    let launch = Launch { ltcd: ltcd_path(), diarize_dir };
+    if crate::proc::bundle_root().is_none() || std::env::var_os("LTCD").is_some() || !launch.ltcd.is_file() {
+        return launch;
+    }
+    let stage = match app.path().app_local_data_dir() {
+        Ok(d) => d.join("core").join(app.package_info().version.to_string()),
+        Err(_) => return launch,
+    };
+    match stage_out_of_appimage(launch.clone(), &stage) {
+        Ok(staged) => staged,
+        Err(e) => {
+            eprintln!("[local-transcribe] could not stage the core out of the AppImage: {e}");
+            launch
+        }
+    }
+}
+
+fn spawn_core(launch: &Launch) -> Result<(), String> {
+    let mut cmd = crate::proc::command(&launch.ltcd);
+    if let Some(d) = &launch.diarize_dir {
+        cmd.env("LT_DIARIZE_DIR", d);
+    }
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(unix)]
     {
@@ -48,16 +141,21 @@ fn spawn_core() -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
     }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Could not start local-transcript-core ({}): {e}", ltcd_path().display()))
+    cmd.spawn().map(|_| ()).map_err(|e| format!("Could not start local-transcript-core ({}): {e}", launch.ltcd.display()))
 }
 
-async fn connect() -> Result<Client, String> {
+async fn connect(launch: &Launch) -> Result<Client, String> {
     let path = ltc_protocol::socket_path();
     match Client::connect(&path).await {
-        Ok(c) => return Ok(c),
-        Err(ConnectError::NotRunning(_)) => spawn_core()?,
+        Ok(c) => return replace_if_incompatible(c, launch).await,
+        Err(ConnectError::NotRunning(_)) => spawn_core(launch)?,
         Err(e) => return Err(e.to_string()),
     }
+    wait_for_core().await
+}
+
+async fn wait_for_core() -> Result<Client, String> {
+    let path = ltc_protocol::socket_path();
     for _ in 0..50 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         if let Ok(c) = Client::connect(&path).await {
@@ -67,13 +165,59 @@ async fn connect() -> Result<Client, String> {
     Err(format!("local-transcript-core did not start within 5 s ({}).", path.display()))
 }
 
+/// A core speaking another protocol (an older install still running) is
+/// asked to quit when idle — never mid-recording or mid-transcription — and
+/// the bundled one is started instead. A busy old core is kept for now.
+async fn replace_if_incompatible(client: Client, launch: &Launch) -> Result<Client, String> {
+    let hello = client.call("core.hello", Value::Null).await.map_err(|e| e.message)?;
+    let theirs = hello.get("protocol").and_then(Value::as_u64);
+    if theirs == Some(u64::from(ltc_protocol::PROTOCOL_VERSION)) {
+        return Ok(client);
+    }
+    if client.call("core.shutdown", serde_json::json!({ "whenIdle": true })).await.is_err() {
+        eprintln!("[local-transcribe] the running core (protocol {theirs:?}) is busy; using it until it is idle");
+        return Ok(client);
+    }
+    drop(client);
+    let path = ltc_protocol::socket_path();
+    for _ in 0..50 {
+        if Client::connect(&path).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    spawn_core(launch)?;
+    wait_for_core().await
+}
+
 impl CoreState {
+    /// Called once from `lib.rs` setup; the launch plan (which may copy the
+    /// core out of an AppImage) is worked out on first use, off the main thread.
+    pub fn set_app(&self, app: tauri::AppHandle) {
+        let _ = self.app.set(app);
+    }
+
+    async fn launch(&self) -> Launch {
+        self.launch
+            .get_or_init(|| async {
+                match self.app.get().cloned() {
+                    Some(app) => tauri::async_runtime::spawn_blocking(move || launch_plan(&app))
+                        .await
+                        .unwrap_or_else(|_| Launch { ltcd: ltcd_path(), diarize_dir: None }),
+                    None => Launch { ltcd: ltcd_path(), diarize_dir: None },
+                }
+            })
+            .await
+            .clone()
+    }
+
     async fn client(&self) -> Result<Arc<Client>, String> {
         let mut guard = self.client.lock().await;
         if let Some(c) = guard.as_ref() {
             return Ok(c.clone());
         }
-        let c = Arc::new(connect().await?);
+        let launch = self.launch().await;
+        let c = Arc::new(connect(&launch).await?);
         *guard = Some(c.clone());
         Ok(c)
     }
@@ -142,6 +286,26 @@ fn urlish_decode(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stages_the_core_and_diarizer_out_of_the_bundle() {
+        let root = std::env::temp_dir().join(format!("lt-stage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bundle = root.join("bundle");
+        std::fs::create_dir_all(bundle.join("diarize/models")).unwrap();
+        for name in ["ltcd", "ltc", "lt-whisper"] {
+            std::fs::write(bundle.join(super::exe_name(name)), name).unwrap();
+        }
+        std::fs::write(bundle.join("diarize/models/seg.onnx"), "m").unwrap();
+        let launch = super::Launch { ltcd: bundle.join(super::exe_name("ltcd")), diarize_dir: Some(bundle.join("diarize")) };
+        let stage = root.join("stage/0.1.0");
+        let staged = super::stage_out_of_appimage(launch, &stage).unwrap();
+        assert_eq!(staged.ltcd, stage.join(super::exe_name("ltcd")));
+        assert_eq!(std::fs::read_to_string(stage.join(super::exe_name("lt-whisper"))).unwrap(), "lt-whisper");
+        assert_eq!(staged.diarize_dir.as_deref(), Some(stage.join("diarize").as_path()));
+        assert!(stage.join("diarize/models/seg.onnx").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn params_header_is_percent_decoded() {
         assert_eq!(super::urlish_decode("%7B%22rate%22%3A16000%7D"), r#"{"rate":16000}"#);

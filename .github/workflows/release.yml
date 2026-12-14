@@ -1,6 +1,3 @@
-# NOT READY in this repo: the bundle does not include local-transcript-core
-# (`ltcd` sidecar) yet. Do not tag a release until it does.
-#
 # Builds Local Transcriber for every platform and publishes ONE GitHub release
 # per platform for the same version:
 #   v<version>-windows  → x64 NSIS installer + MSI, ARM64 NSIS installer
@@ -11,7 +8,8 @@
 # Every build bundles the whisper.cpp CLI (scripts/build-engine.sh → sidecar
 # `lt-whisper`), so a fresh install transcribes without installing anything,
 # and the sherpa-onnx speaker-detection runtime (scripts/fetch-diarizer.sh →
-# resource `diarize/`).
+# resource `diarize/`), and local-transcript-core (scripts/build-core.sh →
+# sidecars `ltcd` + `ltc`, at the rev src-tauri/Cargo.toml pins).
 #
 # Trigger: push a tag `v<version>` matching package.json / tauri.conf.json /
 # Cargo.toml, or run manually (Actions → Release → Run workflow).
@@ -42,6 +40,10 @@ on:
         description: Mark the releases as pre-releases
         type: boolean
         default: false
+      publish:
+        description: Publish releases (off = build-only dry run; installers stay as workflow artifacts)
+        type: boolean
+        default: true
       platforms:
         description: Platforms to build (comma-separated) — e.g. `windows` to rebuild just Windows
         type: string
@@ -138,7 +140,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-            librsvg2-dev patchelf file libasound2-dev \
+            librsvg2-dev patchelf file libasound2-dev libpulse-dev \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
             gstreamer1.0-pulseaudio gstreamer1.0-pipewire
           # WebKit captures/records/plays audio through GStreamer: bundle a
@@ -173,6 +175,29 @@ jobs:
         if: steps.engine-cache.outputs.cache-hit != 'true'
         shell: bash
         run: scripts/build-engine.sh ${{ matrix.target }} "$WHISPER_CPP_VERSION"
+
+      - name: Core revision
+        id: core-rev
+        shell: bash
+        run: echo "rev=$(grep -o 'rev = "[0-9a-f]*"' src-tauri/Cargo.toml | head -1 | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache local-transcript-core
+        id: core-cache
+        uses: actions/cache@v5
+        with:
+          path: .core-bin
+          key: ltc-core-${{ steps.core-rev.outputs.rev }}-${{ matrix.target }}-${{ hashFiles('scripts/build-core.sh') }}
+
+      - name: Build local-transcript-core (ltcd + ltc)
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          CORE_OUT_DIR: ${{ github.workspace }}/.core-bin
+        run: scripts/build-core.sh ${{ matrix.target }}
+
+      - name: Add the core to the bundle
+        shell: bash
+        run: mkdir -p src-tauri/binaries && cp .core-bin/* src-tauri/binaries/
 
       - name: Cache speaker-detection runtime
         id: diarize-cache
@@ -235,7 +260,8 @@ jobs:
             echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set — building without in-app update artifacts."
           fi
           npm run tauri:build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
-            --config src-tauri/tauri.engine.conf.json --config src-tauri/tauri.diarize.conf.json "${extra[@]}"
+            --config src-tauri/tauri.engine.conf.json --config src-tauri/tauri.diarize.conf.json \
+            --config src-tauri/tauri.core.conf.json "${extra[@]}"
 
       - name: Collect installers
         shell: bash
@@ -257,7 +283,7 @@ jobs:
     name: Publish ${{ matrix.platform }} release
     needs: [prepare, build]
     # Publish each platform independently: a failed ARM build must not block the others.
-    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.publish-matrix) }}
@@ -309,7 +335,7 @@ jobs:
     needs: [publish]
     # Drafts are not downloadable yet: publishing a draft by hand fires
     # update-manifest.yml (release: published) instead.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.draft }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.draft && inputs.publish }}
     runs-on: ubuntu-latest
     permissions:
       actions: write

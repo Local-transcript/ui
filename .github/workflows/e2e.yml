@@ -9,7 +9,7 @@ name: E2E
 on:
   push:
     branches: ['**']
-    paths: ['src/**', 'e2e/**', 'playwright.config.ts', 'package*.json', 'vite.config.ts', '.github/workflows/e2e.yml']
+    paths: ['src/**', 'e2e/**', 'playwright.config.ts', 'package*.json', 'vite.config.ts', '.github/workflows/e2e.yml', 'src-tauri/Cargo.toml', 'scripts/build-core.sh']
   pull_request:
   workflow_dispatch:
 
@@ -65,3 +65,53 @@ jobs:
           name: playwright-${{ matrix.os }}-${{ matrix.project }}
           path: test-results/
           retention-days: 7
+
+  real-core:
+    # The frontend against a real ltcd built at the rev src-tauri/Cargo.toml
+    # pins (e2e/real-core.spec.ts): import, play, transcribe (fake CLI), delete.
+    name: ubuntu · chromium · real core
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Sound libraries (cpal)
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libpulse-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Core revision
+        id: core-rev
+        run: echo "rev=$(grep -o 'rev = "[0-9a-f]*"' src-tauri/Cargo.toml | head -1 | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache local-transcript-core
+        id: core-cache
+        uses: actions/cache@v5
+        with:
+          path: .core-bin
+          key: ltc-core-${{ steps.core-rev.outputs.rev }}-x86_64-unknown-linux-gnu-${{ hashFiles('scripts/build-core.sh') }}
+
+      - name: Build local-transcript-core
+        if: steps.core-cache.outputs.cache-hit != 'true'
+        env:
+          CORE_OUT_DIR: ${{ github.workspace }}/.core-bin
+        run: scripts/build-core.sh x86_64-unknown-linux-gnu
+
+      - name: Install JS dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Install chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Build
+        run: npm run build
+
+      - name: Playwright against the real core
+        env:
+          LTCD: ${{ github.workspace }}/.core-bin/ltcd-x86_64-unknown-linux-gnu
+        run: npx playwright test e2e/real-core.spec.ts --project=chromium --reporter=line
