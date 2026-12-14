@@ -1348,8 +1348,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const liveRun = liveTranscriber && liveTranscriber.snapshot().status !== 'failed' ? liveTranscriber : null;
     const endedAt = Date.now();
     const recordedTracks = result.tracks.filter(Boolean);
-    const updated: Meeting = {
-      ...meeting,
+    const stopPatch: Partial<Meeting> = {
       endedAt,
       // Recorded time only: pauses are not part of the recording.
       durationMs: result.durationMs,
@@ -1361,8 +1360,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       ...(liveRun ? { transcriptionStatus: 'processing' as const } : {}),
     };
     // Saved with the meeting and printed to the terminal: a slow Stop names its step.
-    updated.stopTrace = { steps: [...trace.steps], totalMs: trace.totalMs() };
-    await trace.time('save meeting', () => saveMeeting(updated));
+    stopPatch.stopTrace = { steps: [...trace.steps], totalMs: trace.totalMs() };
+    let updated: Meeting = { ...meeting, ...stopPatch };
+    if (isCoreApp()) {
+      // The core already wrote its part (and may have started transcribing):
+      // patch only what this app adds, never put a whole stale copy back.
+      updated = (await trace.time('save meeting', () => updateMeeting(meeting.id, stopPatch))) ?? updated;
+    } else {
+      await trace.time('save meeting', () => saveMeeting(updated));
+    }
     reportStopTrace(trace);
     activeIdRef.current = null;
     setRecordingError(null);
@@ -1394,7 +1400,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     if (liveRun) drainLive(updated.id, liveRun);
     // Opt-in: start the whole-file transcription right away (never instead of
     // a live transcript, and only with a model installed or the server on).
-    else if (autoTranscribeEnabled() && (installedCountRef.current > 0 || remoteActiveRef.current)) {
+    // (With the core, the core starts it itself — except for the transcription
+    // server, which only this app talks to.)
+    else if (
+      autoTranscribeEnabled() &&
+      (isCoreApp() ? remoteActiveRef.current : installedCountRef.current > 0 || remoteActiveRef.current)
+    ) {
       void transcribeRef.current?.(updated.id).catch(() => undefined);
     }
     return updated;
@@ -1869,6 +1880,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const applyRetention = useCallback(async (dryRun = false): Promise<Meeting[]> => {
     const rule = keepAudio();
     if (rule === 'always') return [];
+    if (isCoreApp()) {
+      // The core applies the rule (at its start and daily); this runs it now.
+      const { meetingIds } = await coreCall<{ meetingIds: string[] }>('retention.apply', { dryRun });
+      const all = await listMeetings().catch(() => [] as Meeting[]);
+      if (!dryRun && meetingIds.length) await refresh();
+      return all.filter((m) => meetingIds.includes(m.id));
+    }
     const now = Date.now();
     const all = await listMeetings().catch(() => [] as Meeting[]);
     const due = all.filter(

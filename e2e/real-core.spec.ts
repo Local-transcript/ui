@@ -312,6 +312,8 @@ test('records through the core and plays it back', async ({ page }) => {
   test.setTimeout(90_000);
   page.on('dialog', (d) => void d.accept());
   await installShell(page);
+  // Transcribe after recording: the core does it on its own after Stop.
+  await core.call('settings.set', { key: 'auto-transcribe', value: 'true' });
   await page.goto('/');
   await page.evaluate(() => {
     localStorage.setItem('e2e-core', '1');
@@ -338,6 +340,12 @@ test('records through the core and plays it back', async ({ page }) => {
   const playback = page.getByRole('region', { name: 'Recording playback' });
   await playback.getByRole('button', { name: 'Play' }).click();
   await expect(playback.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(async () => ((await core.call('db.get', { store: 'meetings', key: id })).result as { transcriptionStatus: string }).transcriptionStatus, { timeout: 30_000 })
+    .toBe('completed');
+  // (The test machine's microphone may be silent: the run counts, not its text.)
+  expect(((await core.call('db.get', { store: 'meetings', key: id })).result as { transcriptSource?: { kind: string } }).transcriptSource?.kind).toBe('file');
+  await core.call('settings.set', { key: 'auto-transcribe', value: 'false' });
   await core.call('db.deleteMeeting', { id });
   await core.call('recordings.delete', { meetingId: id });
 });
