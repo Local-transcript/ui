@@ -14,6 +14,7 @@ import { agendaDocument } from '../domain/agenda';
 import type { ActionItem } from '../domain/action-items';
 import type { Meeting } from '../domain/meeting';
 import type { TranscriptSegment } from '../domain/transcript';
+import { coreCall, isCoreApp } from '../platform/core';
 
 export { actionItemsOf, parseActionItem, parseDueDate } from '../domain/action-items';
 export type { ActionItem } from '../domain/action-items';
@@ -593,11 +594,73 @@ export class GitlabClient {
   }
 }
 
+/**
+ * The same client, run by local-transcript-core (`gitlab.*`): the core makes
+ * the requests, logs them and records uploads/issues on the meeting itself.
+ * `config` is sent along so unsaved Settings drafts and other projects work.
+ */
+export class CoreGitlabClient {
+  constructor(private readonly config: GitlabConfig) {}
+
+  private call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    return coreCall<T>(method, { ...params, config: this.config });
+  }
+
+  testConnection(): Promise<{ username: string; project: string }> {
+    return this.call('gitlab.test');
+  }
+  uploadMeeting(meeting: Meeting, _segments?: TranscriptSegment[]): Promise<GitlabUploadResult> {
+    return this.call('gitlab.upload', { meetingId: meeting.id, what: 'transcript' });
+  }
+  uploadSummary(meeting: Meeting): Promise<GitlabUploadResult> {
+    return this.call('gitlab.upload', { meetingId: meeting.id, what: 'summary' });
+  }
+  uploadAgenda(meeting: Meeting): Promise<GitlabUploadResult> {
+    return this.call('gitlab.upload', { meetingId: meeting.id, what: 'agenda' });
+  }
+  postSummaryToWiki(meeting: Meeting): Promise<GitlabUploadResult> {
+    return this.call('gitlab.upload', { meetingId: meeting.id, what: 'wikiSummary' });
+  }
+  async createActionItemIssues(
+    meeting: Meeting,
+    items: ActionItem[],
+    opts: { overrides?: Record<string, IssueOverride>; segments?: TranscriptSegment[] } = {},
+  ): Promise<ActionIssueResult[]> {
+    const { created, error } = await this.call<{ created: ActionIssueResult[]; error: string | null }>('gitlab.issues', {
+      meetingId: meeting.id,
+      items: items.map((i) => i.text),
+      project: this.config.project,
+      overrides: opts.overrides ?? {},
+    });
+    if (error) throw Object.assign(new Error(error), { created });
+    return created;
+  }
+  listMembers(project = this.config.project): Promise<Array<{ id: number; username: string; name: string }>> {
+    return this.call('gitlab.members', { project });
+  }
+  listProjects(opts: { search?: string; groupId?: number } = {}): Promise<GitlabProject[]> {
+    return this.call('gitlab.projects', opts);
+  }
+  listGroups(search?: string): Promise<GitlabGroup[]> {
+    return this.call('gitlab.groups', { search });
+  }
+  listPeople(from: { project: string } | { groupId: number }): Promise<GitlabPerson[]> {
+    return this.call('gitlab.people', from);
+  }
+  listLabels(): Promise<string[]> {
+    return this.call('gitlab.labels');
+  }
+  async issueStates(iids: number[], project = this.config.project): Promise<Record<number, 'opened' | 'closed'>> {
+    return this.call('gitlab.issueStates', { iids, project });
+  }
+}
+
 /** Convenience factory that validates the config first. */
 export function createGitlabClient(config: GitlabConfig): GitlabClient {
   const missing = (['url', 'project', 'token'] as const).filter((key) => !config[key]?.trim());
   if (missing.length > 0) {
     throw new Error(`GitLab settings incomplete: ${missing.join(', ')}`);
   }
-  return new GitlabClient(config);
+  // Same surface; with the core, the core talks to GitLab.
+  return isCoreApp() ? (new CoreGitlabClient(config) as unknown as GitlabClient) : new GitlabClient(config);
 }

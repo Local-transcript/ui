@@ -15,6 +15,9 @@ export async function getGitlabConfig(): Promise<GitlabConfig> {
   const stored = await db.kvGet<Partial<GitlabConfig>>(GITLAB_CONFIG_KEY);
   if (!stored) return { ...DEFAULT_GITLAB_CONFIG };
   return {
+    // Keep every option (labels, assignee matching, wiki summaries, …).
+    ...DEFAULT_GITLAB_CONFIG,
+    ...stored,
     url: stored.url?.trim() || DEFAULT_GITLAB_CONFIG.url,
     project: stored.project?.trim() || '',
     token: stored.token ?? '',

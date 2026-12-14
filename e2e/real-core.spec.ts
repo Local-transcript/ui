@@ -6,6 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { route } from './helpers';
 
 /**
  * The real frontend against a REAL local-transcript-core (`ltcd`): the Tauri
@@ -140,11 +141,23 @@ test.beforeAll(async () => {
     req.on('end', () => {
       llmRequests.push(`${req.method} ${req.url} ${body}`);
       res.setHeader('content-type', 'application/json');
+      // The same server plays GitLab (the core calls it, not the page).
+      if (req.url?.startsWith('/api/v4/')) {
+        if (req.headers['private-token'] !== 'glpat-test') return void res.writeHead(401).end('{"message":"401"}');
+        if (req.url.includes('/members/all')) return void res.end('[]');
+        if (req.method === 'POST' && req.url === '/api/v4/projects/team%2Fnotes/issues')
+          return void res.writeHead(201).end(JSON.stringify({ iid: 5, web_url: 'https://gitlab.test/team/notes/-/issues/5' }));
+        return void res.writeHead(404).end('{"message":"404"}');
+      }
       res.end(JSON.stringify({ choices: [{ message: { content: '# TL;DR\nThe core summarized this.\n# Key points\n- Point one\n# Action items\n- Ana: ship it' } }] }));
     });
   });
   await new Promise<void>((r) => llm!.listen(0, '127.0.0.1', () => r()));
   const port = (llm.address() as { port: number }).port;
+  await core.call('settings.set', {
+    key: 'gitlab-config',
+    value: { url: `http://127.0.0.1:${port}`, project: 'team/notes', token: 'glpat-test', target: 'wiki', branch: 'main' },
+  });
   await core.call('settings.set', { key: 'llm-config', value: { preset: 'ollama', baseUrl: `http://127.0.0.1:${port}/v1`, completionsPath: '/chat/completions', apiKey: '', model: 'llama3.1' } });
 });
 
@@ -289,6 +302,19 @@ test('the old webview data moves into the core; play, transcribe, reopen, delete
   // 5. Reopen: still there (from the core, not the webview).
   await page.reload();
   await expect(page.getByText('The core summarized this.')).toBeVisible();
+
+  // 5b. An action item becomes a GitLab issue: the core makes the request,
+  // records the issue on the meeting and logs it.
+  await route(page, 'ship it', 'GitLab');
+  await page.getByRole('tab', { name: /GitLab/ }).click();
+  await page.getByRole('button', { name: 'Create 1 issue' }).click();
+  await expect(page.getByRole('link', { name: '#5' })).toBeVisible({ timeout: 15_000 });
+  const issue = llmRequests.find((r) => r.startsWith('POST /api/v4/projects/team%2Fnotes/issues'))!;
+  expect(JSON.parse(issue.slice(issue.indexOf('{')))).toMatchObject({ title: 'ship it', labels: 'local-transcribe,action-item' });
+  const withIssue = (await core.call('db.get', { store: 'meetings', key: 'legacy-1' })).result as { gitlabActionIssues: { iid: number }[] };
+  expect(withIssue.gitlabActionIssues.map((i) => i.iid)).toEqual([5]);
+  const log = ((await core.call('settings.get', {})).result as Record<string, string>)['network-log'];
+  expect(JSON.parse(log).filter((e: { why: string }) => e.why.startsWith('Created 1 issue')).length).toBe(1);
 
   // 6. Delete: gone from the core — record, lines and audio.
   await page.getByRole('tab', { name: /Export/ }).click();

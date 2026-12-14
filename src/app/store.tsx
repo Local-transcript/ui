@@ -985,6 +985,11 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     [go, refresh],
   );
 
+  // With the core, the core logs its own GitLab requests.
+  const gitlabLog: typeof logNetwork = (...args) => {
+    if (!isCoreApp()) logNetwork(...args);
+  };
+
   const saveGitlabConfig = useCallback(async (config: GitlabConfig) => {
     await setGitlabConfig(config);
     setGitlabConfigState(config);
@@ -995,7 +1000,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       const meeting = await getMeeting(meetingId);
       if (!meeting) throw new Error('Meeting not found');
       const segments = namedSegments(await getSegments(meetingId), meeting.speakerNames);
-      logNetwork(gitlabConfig.url, `Uploaded the transcript of "${meeting.title}"`, `Transcript (${segments.length} lines)`);
+      gitlabLog(gitlabConfig.url, `Uploaded the transcript of "${meeting.title}"`, `Transcript (${segments.length} lines)`);
       const result = await createGitlabClient(gitlabConfig).uploadMeeting(meeting, segments);
       const updated = await updateMeeting(meetingId, {
         gitlab: { url: result.url, target: result.target, uploadedAt: Date.now() },
@@ -1010,7 +1015,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     async (meetingId: string): Promise<GitlabUploadResult> => {
       const meeting = await getMeeting(meetingId);
       if (!meeting) throw new Error('Meeting not found');
-      logNetwork(gitlabConfig.url, `Posted the summary of "${meeting.title}"`, 'Summary only');
+      gitlabLog(gitlabConfig.url, `Posted the summary of "${meeting.title}"`, 'Summary only');
       const result = await createGitlabClient(gitlabConfig).uploadSummary(meeting);
       const updated = await updateMeeting(meetingId, {
         gitlabSummary: { url: result.url, target: result.target, uploadedAt: Date.now() },
@@ -1035,6 +1040,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (wanted.length === 0) throw new Error('Select at least one action item');
       const record = async (created: ActionIssueResult[]) => {
         if (created.length === 0) return;
+        if (isCoreApp()) {
+          // The core recorded them on the meeting.
+          const fresh = await getMeeting(meetingId);
+          if (fresh) setDetailMeeting((d) => (d && d.id === meetingId ? fresh : d));
+          return;
+        }
         const now = Date.now();
         const updated = await updateMeeting(meetingId, (cur) => ({
           ...cur,
@@ -1042,7 +1053,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         }));
         if (updated) setDetailMeeting((d) => (d && d.id === meetingId ? updated : d));
       };
-      logNetwork(
+      gitlabLog(
         gitlabConfig.url,
         `Created ${wanted.length} issue${wanted.length === 1 ? '' : 's'} in ${target} from "${meeting.title}"`,
         `${wanted.length} title${wanted.length === 1 ? '' : 's'}, ${wanted.length} quote${wanted.length === 1 ? '' : 's'}`,
@@ -1066,7 +1077,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       const meeting = await getMeeting(meetingId);
       const issues = (meeting?.gitlabActionIssues ?? []).filter((i) => i.iid !== undefined);
       if (!meeting || issues.length === 0) return;
-      logNetwork(gitlabConfig.url, `Refreshed issue status for "${meeting.title}"`, `${issues.length} issue numbers`);
+      gitlabLog(gitlabConfig.url, `Refreshed issue status for "${meeting.title}"`, `${issues.length} issue numbers`);
       const byProject = new Map<string, number[]>();
       for (const i of issues) {
         const p = (i.project || gitlabConfig.project).trim();
@@ -1087,7 +1098,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     async (meetingId: string): Promise<GitlabUploadResult> => {
       const meeting = await getMeeting(meetingId);
       if (!meeting) throw new Error('Meeting not found');
-      logNetwork(gitlabConfig.url, `Posted the summary of "${meeting.title}" to the wiki`, 'Summary only');
+      gitlabLog(gitlabConfig.url, `Posted the summary of "${meeting.title}" to the wiki`, 'Summary only');
       const result = await createGitlabClient(gitlabConfig).postSummaryToWiki(meeting);
       const updated = await updateMeeting(meetingId, {
         gitlabSummary: { url: result.url, target: 'wiki', uploadedAt: Date.now() },
@@ -1120,7 +1131,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     async (meetingId: string): Promise<GitlabUploadResult> => {
       const meeting = await getMeeting(meetingId);
       if (!meeting) throw new Error('Meeting not found');
-      logNetwork(gitlabConfig.url, `Uploaded the agenda of "${meeting.title}"`, 'Agenda only');
+      gitlabLog(gitlabConfig.url, `Uploaded the agenda of "${meeting.title}"`, 'Agenda only');
       const result = await createGitlabClient(gitlabConfig).uploadAgenda(meeting);
       const updated = await updateMeeting(meetingId, {
         gitlabAgenda: { url: result.url, target: result.target, uploadedAt: Date.now() },
@@ -1785,7 +1796,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   }, []);
   const loadGitlabPeople = useCallback(
     async (from: { project: string } | { groupId: number; name: string }): Promise<Participant[]> => {
-      logNetwork(gitlabConfig.url, `Loaded the members of ${'project' in from ? from.project : from.name}`, 'Nothing (read only)');
+      gitlabLog(gitlabConfig.url, `Loaded the members of ${'project' in from ? from.project : from.name}`, 'Nothing (read only)');
       const people = await createGitlabClient(gitlabConfig).listPeople('project' in from ? { project: from.project } : { groupId: from.groupId });
       return people.map((p) => ({ name: p.name, username: p.username, ...(p.email ? { email: p.email } : {}), source: 'gitlab' as const }));
     },
