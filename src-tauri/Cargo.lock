@@ -1887,7 +1887,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 [[package]]
 name = "ltc-protocol"
 version = "0.1.0"
-source = "git+https://github.com/Local-transcript/core?rev=a6157a5ade5a141f048679483a2c44466249a1f6#a6157a5ade5a141f048679483a2c44466249a1f6"
+source = "git+https://github.com/Local-transcript/core?rev=c15af4721cafea26af8117aebf03ceeb964d6022#c15af4721cafea26af8117aebf03ceeb964d6022"
 dependencies = [
  "serde",
  "serde_json",

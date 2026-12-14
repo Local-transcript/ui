@@ -12,6 +12,7 @@
  * fully local, no other runtime. A small model keeps up on a CPU.
  */
 import { invokeDesktop } from '../platform/desktop';
+import { coreCall } from '../platform/core';
 import { getPref, setPref } from '../platform/prefs';
 import type { TranscriptSegment } from '../domain/transcript';
 import type { CatalogModel } from './model-tiers';
@@ -272,5 +273,88 @@ export class LiveTranscriber {
   private emit(): void {
     const snap = this.snapshot();
     this.listeners.forEach((fn) => fn(snap));
+  }
+}
+
+/**
+ * Live transcription run by local-transcript-core (`recording.start {live}`):
+ * the core pulls the audio, transcribes and, at Stop, commits the transcript
+ * itself. This mirrors its `live.status` for the recording room and the
+ * drain after Stop, with the same surface as `LiveTranscriber`.
+ */
+export class CoreLiveTranscriber {
+  /** The core commits the transcript; the app only shows it. */
+  readonly committedByCore = true;
+  private snap: LiveSnapshot;
+  private listeners: ((s: LiveSnapshot) => void)[] = [];
+  private cancelled = false;
+  private polling: Promise<void> | null = null;
+
+  constructor(
+    readonly meetingId: string,
+    readonly model: string,
+  ) {
+    this.snap = { model, status: 'listening', segments: [], pending: 0, error: null };
+  }
+
+  onUpdate(fn: (s: LiveSnapshot) => void): void {
+    this.listeners.push(fn);
+  }
+
+  get wasCancelled(): boolean {
+    return this.cancelled;
+  }
+
+  snapshot(): LiveSnapshot {
+    return this.snap;
+  }
+
+  /** The core takes the audio itself. */
+  push(_samples: Float32Array): void {}
+
+  /** Refresh from the core (call every ~0.5–1 s). */
+  tick(): void {
+    void this.poll();
+  }
+
+  /** Resolves when the session is gone (null) or `false` when it could not be read. */
+  private poll(): Promise<void> {
+    if (this.polling) return this.polling;
+    this.polling = coreCall<(Omit<LiveSnapshot, 'segments'> & { segments: TranscriptSegment[] }) | null>('live.status', {
+      meetingId: this.meetingId,
+    })
+      .then((s) => {
+        this.gone = s === null;
+        if (s) this.snap = { model: s.model, status: s.status, segments: s.segments, pending: s.pending, error: s.error };
+        else if (this.snap.status !== 'failed') this.snap = { ...this.snap, status: 'stopped', pending: 0 };
+        this.listeners.forEach((fn) => fn(this.snap));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.polling = null;
+      });
+    return this.polling;
+  }
+
+  private gone = false;
+
+  /** Wait until the core drained the queue and committed (or dropped) the text. */
+  async finish(onProgress?: (ratio: number) => void): Promise<TranscriptSegment[]> {
+    let total = 0;
+    for (let i = 0; i < 1200 && !this.gone; i++) {
+      await this.poll();
+      if (this.gone) break;
+      total = Math.max(total, this.snap.pending);
+      onProgress?.(total > 0 ? 1 - this.snap.pending / total : 1);
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    return this.snap.segments;
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    this.snap = { ...this.snap, status: 'stopped' };
+    void coreCall('live.stop', { meetingId: this.meetingId }).catch(() => undefined);
+    this.listeners.forEach((fn) => fn(this.snap));
   }
 }

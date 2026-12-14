@@ -43,6 +43,7 @@ import {
 } from '../platform/updater';
 import {
   LiveTranscriber,
+  CoreLiveTranscriber,
   getLiveEnabled,
   getLiveModel,
   liveModelOptions,
@@ -738,6 +739,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       if (!isDesktopApp() || !getLiveEnabled() || !choice) return;
       const transcriber = new LiveTranscriber(id, choice.id, language);
       transcriber.onUpdate(setLive);
+      if (source instanceof NativeRecorder && isCoreApp()) {
+        // The core transcribes (and commits at Stop); show its progress.
+        const coreRun = new CoreLiveTranscriber(id, choice.id);
+        coreRun.onUpdate(setLive);
+        const idleTap: LiveFeed = { stop: async () => undefined, setPaused: () => undefined } as unknown as LiveFeed;
+        liveRef.current = { transcriber: coreRun as unknown as LiveTranscriber, tap: idleTap, timer: setInterval(() => coreRun.tick(), 700) };
+        setLive(coreRun.snapshot());
+        return;
+      }
       if (source instanceof NativeRecorder) {
         // The shell collects 16 kHz audio of the mix; pull it.
         const feed = new NativeLiveFeed(source, (samples) => transcriber.push(samples));
@@ -855,6 +865,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
             output: mode === 'speaker' ? undefined : getSystemOutput() || undefined,
             mirrorPath: saveDisk ? audioMirrorPath(native, NATIVE_MIME_TYPE) : undefined,
             live: getLiveEnabled() && !!liveChoiceRef.current,
+            // With the core, the core runs live transcription itself.
+            ...(isCoreApp() && liveChoiceRef.current ? { liveModel: liveChoiceRef.current.id, language } : {}),
           });
           recorderRef.current = recorder;
           liveMirrorRef.current = null;
@@ -1308,7 +1320,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         try {
           const segments = await transcriber.finish((r) => setTxProgress((p) => ({ ...p, [meetingId]: r })));
           const failed = transcriber.snapshot().status === 'failed';
-          if (!transcriber.wasCancelled && !failed && segments.length > 0) {
+          if ((transcriber as unknown as { committedByCore?: boolean }).committedByCore) {
+            // The core committed the live text (or left the meeting untranscribed).
+          } else if (!transcriber.wasCancelled && !failed && segments.length > 0) {
             await commitTranscript(meetingId, segments, {
               transcriptSource: { kind: 'live', model: transcriber.model, createdAt: Date.now() },
             });

@@ -19,7 +19,7 @@ tauri-plugin-updater = "2"
 # Native folder picker for the local-files folder (Settings → Storage, setup).
 tauri-plugin-dialog = "2"
 # The core's wire protocol and client (recording, storage and transcription run in local-transcript-core).
-ltc-protocol = { git = "https://github.com/Local-transcript/core", rev = "a6157a5ade5a141f048679483a2c44466249a1f6" }
+ltc-protocol = { git = "https://github.com/Local-transcript/core", rev = "c15af4721cafea26af8117aebf03ceeb964d6022" }
 tokio = { version = "1", features = ["sync", "time"] }
 
 [dev-dependencies]

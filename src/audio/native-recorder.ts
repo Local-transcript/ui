@@ -87,6 +87,9 @@ export interface NativeStartOptions {
   mirrorPath?: string;
   /** Collect 16 kHz audio for live transcription. */
   live?: boolean;
+  /** With the core: the live model and language (the core transcribes). */
+  liveModel?: string;
+  language?: string;
 }
 
 /** Native recording devices, or null when the shell cannot record natively. */
@@ -180,6 +183,8 @@ export class NativeRecorder {
           output: options.output || null,
           mirrorPath: options.mirrorPath ?? null,
           live: !!options.live,
+          ...(options.liveModel ? { liveModel: options.liveModel } : {}),
+          ...(options.language ? { language: options.language } : {}),
           startedAt: options.startedAt,
         },
       });

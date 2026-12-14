@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
 import { createServer, type Server } from 'node:http';
@@ -400,4 +400,76 @@ test('records through the core and plays it back', async ({ page }) => {
   await core.call('settings.set', { key: 'auto-transcribe', value: 'false' });
   await core.call('db.deleteMeeting', { id });
   await core.call('recordings.delete', { meetingId: id });
+});
+
+/** A 48 kHz mono WAV: three 1.5 s speech-like bursts (syllable-rate envelope) between pauses. */
+function speechWav(): Buffer {
+  const rate = 48000;
+  const samples: number[] = [];
+  for (const on of [0, 1, 0, 1, 0, 1, 0]) {
+    for (let i = 0; i < rate * 1.5; i++) {
+      const t = i / rate;
+      samples.push(on ? Math.sin(2 * Math.PI * 220 * t) * 0.3 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 4 * t)) : 0);
+    }
+  }
+  const data = Buffer.alloc(samples.length * 2);
+  samples.forEach((v, i) => data.writeInt16LE(Math.round(v * 32767), i * 2));
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0);
+  h.writeUInt32LE(36 + data.length, 4);
+  h.write('WAVEfmt ', 8);
+  h.writeUInt32LE(16, 16);
+  h.writeUInt16LE(1, 20);
+  h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28);
+  h.writeUInt16LE(2, 32);
+  h.writeUInt16LE(16, 34);
+  h.write('data', 36);
+  h.writeUInt32LE(data.length, 40);
+  return Buffer.concat([h, data]);
+}
+
+test('transcribes live through the core and keeps the live text', async ({ page }) => {
+  test.skip(process.env.LT_REAL_LIVE !== '1', 'set LT_REAL_LIVE=1 (needs PulseAudio/PipeWire: a temporary null sink is the "system sound")');
+  test.setTimeout(120_000);
+  page.on('dialog', (d) => void d.accept());
+  const sink = 'ltc_e2e_live';
+  const module = execFileSync('pactl', ['load-module', 'module-null-sink', `sink_name=${sink}`, `sink_properties=device.description=${sink}`]).toString().trim();
+  try {
+    const wav = join(root, 'speech.wav');
+    await writeFile(wav, speechWav());
+    for (const [key, value] of [
+      ['live-transcription', 'true'],
+      ['live-transcription-model', 'base'],
+      ['last-recording-mode', 'device'],
+      ['audio-system-output', sink],
+    ]) await core.call('settings.set', { key, value });
+    await installShell(page);
+    await page.goto('/');
+    await page.evaluate(() => localStorage.setItem('e2e-core', '1'));
+    await page.goto('/#/new');
+    await page.reload();
+    await page.locator('#meeting-title').fill('Live core');
+    await page.getByRole('button', { name: '● Start Recording' }).click();
+    await expect(page.getByRole('region', { name: 'Recording in progress' })).toBeVisible();
+    execFileSync('paplay', [`--device=${sink}`, wav]);
+    // The core transcribed while recording; the room shows its text.
+    await expect(page.getByText('Hello from the core').first()).toBeVisible({ timeout: 20_000 });
+    await page.getByRole('button', { name: '■ Stop & save' }).click();
+    await page.getByRole('button', { name: 'Yes, stop & save' }).click();
+    await expect(page).toHaveURL(/#\/meeting\//);
+    const id = meetingIdFromUrl(page.url());
+    await expect
+      .poll(async () => ((await core.call('db.get', { store: 'meetings', key: id })).result as { transcriptionStatus: string }).transcriptionStatus, { timeout: 30_000 })
+      .toBe('completed');
+    const m = (await core.call('db.get', { store: 'meetings', key: id })).result as { transcriptSource: { kind: string; model: string } };
+    expect(m.transcriptSource).toMatchObject({ kind: 'live', model: 'base' });
+    await expect(page.getByText('Hello from the core').first()).toBeVisible({ timeout: 15_000 });
+    await core.call('settings.set', { key: 'live-transcription', value: 'false' });
+    await core.call('db.deleteMeeting', { id });
+    await core.call('recordings.delete', { meetingId: id });
+  } finally {
+    execFileSync('pactl', ['unload-module', module]);
+  }
 });
