@@ -50,7 +50,7 @@ audio.
 
 | What | Why |
 | --- | --- |
-| Linux (`webkit2gtk-4.1`), Windows 10+, or macOS 12+ | Tauri webview |
+| Linux (`webkit2gtk-4.1`) or Windows 10+ (macOS is not supported for now) | Tauri webview |
 | Node 20+ and `npm` | Frontend build |
 | Rust toolchain (`cargo`) | Desktop backend build |
 | — | Transcription: release builds bundle whisper.cpp; a user-installed `voxtype` / `whisper-cli` (e.g. GPU builds) takes precedence |
@@ -73,11 +73,8 @@ platform model folder (`WHISPER_MODEL_DIR` overrides it).
 - **Windows** — needs the WebView2 runtime (preinstalled on Win 10/11).
   The GPU card is hidden: GPU acceleration comes from the whisper.cpp build
   itself (CUDA/Vulkan), no app step needed.
-- **macOS** — Metal acceleration is built into whisper.cpp CPU/Metal binaries.
-  Packaging note: the released `.dmg` must add `NSMicrophoneUsageDescription`
-  to `Info.plist` (Tauri doesn't inject it), and `getDisplayMedia` is not
-  supported in WKWebView — Device / Mic + Device capture may be unavailable,
-  use Speaker mode or Import audio file instead.
+- **macOS** — not supported for now: no macOS builds or CI. The macOS code
+  paths (CoreAudio tap, `Info.plist`, Metal engine build) are kept for later.
 
 ## Quickstart
 
@@ -229,13 +226,12 @@ MIT — see [LICENSE](LICENSE).
 
 ## Releasing
 
-`.github/workflows/release.yml` builds on real Windows, macOS and Ubuntu runners
+`.github/workflows/release.yml` builds on real Windows and Ubuntu runners
 and publishes **one GitHub release per platform** for each version:
 
 | Release tag | Binaries |
 | --- | --- |
 | `v<version>-windows` | `…_windows_x64-setup.exe`, `…_windows_x64.msi`, `…_windows_arm64-setup.exe` |
-| `v<version>-macos` | `…_macos_arm64.dmg` (Apple Silicon), `…_macos_x64.dmg` (Intel) |
 | `v<version>-ubuntu` | `…_linux_{amd64,arm64}.deb`, `.AppImage`, `.rpm` (Ubuntu 22.04+) |
 
 Every release includes `SHA256SUMS.txt`; files are named
@@ -244,14 +240,14 @@ Every release includes `SHA256SUMS.txt`; files are named
 1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and
    `src-tauri/Cargo.toml` (the workflow refuses mismatches).
 2. Commit, then `git tag v0.1.0 && git push origin v0.1.0`.
-3. The three releases are created as **drafts** — review them on GitHub and publish.
+3. The two releases are created as **drafts** — review them on GitHub and publish.
 
 ### In-app updates
 
 Settings → App → **Updates** checks GitHub on demand (and on launch only if you turn that on)
 and, on a click, downloads, verifies, installs and restarts
-(`tauri-plugin-updater`, `src-tauri/src/updater.rs`). Windows (NSIS) and macOS
-update themselves; on Linux only the AppImage does — `.deb`/`.rpm` installs get a
+(`tauri-plugin-updater`, `src-tauri/src/updater.rs`). Windows (NSIS)
+updates itself; on Linux only the AppImage does — `.deb`/`.rpm` installs get a
 download link. Installing is disabled while recording or transcribing.
 
 - The app reads `latest.json` from the fixed **`updater`** release. It is rebuilt

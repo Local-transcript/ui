@@ -1,7 +1,7 @@
-# Builds Local Transcriber for every platform and publishes ONE GitHub release
+# Builds Local Transcriber for Windows and Linux (macOS is not supported for
+# now) and publishes ONE GitHub release
 # per platform for the same version:
 #   v<version>-windows  → x64 NSIS installer + MSI, ARM64 NSIS installer
-#   v<version>-macos    → Apple Silicon + Intel .dmg
 #   v<version>-ubuntu   → amd64 + arm64 .deb, .AppImage, .rpm
 # Each release also carries SHA256SUMS.txt.
 #
@@ -47,7 +47,7 @@ on:
       platforms:
         description: Platforms to build (comma-separated) — e.g. `windows` to rebuild just Windows
         type: string
-        default: windows,macos,ubuntu
+        default: windows,ubuntu
 
 permissions:
   contents: write
@@ -103,19 +103,17 @@ jobs:
       - id: matrix
         name: Select platforms
         env:
-          PLATFORMS: ${{ inputs.platforms || 'windows,macos,ubuntu' }}
+          PLATFORMS: ${{ inputs.platforms || 'windows,ubuntu' }}
         run: |
           node - <<'JS' >> "$GITHUB_OUTPUT"
           const want = new Set(process.env.PLATFORMS.split(',').map((p) => p.trim()).filter(Boolean));
           const builds = [
             { platform: 'windows', os: 'windows-latest',   target: 'x86_64-pc-windows-msvc',    arch: 'x64',   bundles: 'nsis,msi' },
             { platform: 'windows', os: 'windows-latest',   target: 'aarch64-pc-windows-msvc',   arch: 'arm64', bundles: 'nsis' },
-            { platform: 'macos',   os: 'macos-latest',     target: 'aarch64-apple-darwin',      arch: 'arm64', bundles: 'app,dmg' },
-            { platform: 'macos',   os: 'macos-latest',     target: 'x86_64-apple-darwin',       arch: 'x64',   bundles: 'app,dmg' },
             { platform: 'ubuntu',  os: 'ubuntu-22.04',     target: 'x86_64-unknown-linux-gnu',  arch: 'amd64', bundles: 'deb,appimage,rpm' },
             { platform: 'ubuntu',  os: 'ubuntu-22.04-arm', target: 'aarch64-unknown-linux-gnu', arch: 'arm64', bundles: 'deb,appimage,rpm' },
           ].filter((b) => want.has(b.platform));
-          const titles = { windows: 'Windows', macos: 'macOS', ubuntu: 'Ubuntu / Linux' };
+          const titles = { windows: 'Windows', ubuntu: 'Ubuntu / Linux' };
           const publish = [...want].filter((p) => titles[p]).map((platform) => ({ platform, title: titles[platform] }));
           if (!builds.length) { console.error('No known platforms in: ' + process.env.PLATFORMS); process.exit(1); }
           console.log('build=' + JSON.stringify({ include: builds }));
@@ -218,35 +216,8 @@ jobs:
           # release still builds, just without in-app update support.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS Developer ID signing + notarization (read by the Tauri CLI).
-          # Without them the .app is unsigned and Gatekeeper blocks it.
-          MAC_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          MAC_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          MAC_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          MAC_ID: ${{ secrets.APPLE_ID }}
-          MAC_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          MAC_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           extra=()
-          if [ "${{ matrix.platform }}" = "macos" ]; then
-            # Export only when set: an empty APPLE_CERTIFICATE makes the CLI
-            # try (and fail) to import a certificate.
-            if [ -n "$MAC_CERTIFICATE" ] && [ -n "$MAC_SIGNING_IDENTITY" ]; then
-              export APPLE_CERTIFICATE="$MAC_CERTIFICATE" APPLE_CERTIFICATE_PASSWORD="$MAC_CERTIFICATE_PASSWORD" \
-                APPLE_SIGNING_IDENTITY="$MAC_SIGNING_IDENTITY"
-              if [ -n "$MAC_ID" ] && [ -n "$MAC_PASSWORD" ] && [ -n "$MAC_TEAM_ID" ]; then
-                export APPLE_ID="$MAC_ID" APPLE_PASSWORD="$MAC_PASSWORD" APPLE_TEAM_ID="$MAC_TEAM_ID"
-              else
-                echo "::warning::APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID not set — signed but not notarized."
-              fi
-            else
-              # Ad-hoc signature: an unsigned bundle is reported as "damaged" on
-              # Apple Silicon (no way past it but xattr); ad-hoc signed, macOS
-              # shows the "unidentified developer" prompt with Open Anyway.
-              export APPLE_SIGNING_IDENTITY="-"
-              echo "::warning::APPLE_CERTIFICATE/APPLE_SIGNING_IDENTITY not set — macOS app is ad-hoc signed only (not notarized)."
-            fi
-          fi
           if [ "${{ matrix.platform }}" = "ubuntu" ]; then
             extra+=(--config src-tauri/tauri.appimage.conf.json)
           fi
