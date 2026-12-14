@@ -41,6 +41,28 @@ describe('core mode', () => {
     expect(invoke).toHaveBeenLastCalledWith('native_open_url', { url: 'https://example.org' });
   });
 
+  it('sends host work to the core and keeps the log the core already runs', async () => {
+    let logging = true;
+    const invoke = vi.fn<Invoke>(async (_cmd, args) => {
+      const method = (args as { method?: string })?.method;
+      if (method === 'audio.soundLogPeek') return logging ? { start: { defaultSink: 'a' }, events: [] } : null;
+      if (method === 'audio.soundLogStart') return { defaultSink: 'fresh' };
+      return 'ok';
+    });
+    shell(invoke);
+    setCoreMode(true);
+    expect(await invokeDesktop('native_audio_diag_start')).toEqual({ defaultSink: 'a' });
+    logging = false;
+    expect(await invokeDesktop('native_audio_diag_start')).toEqual({ defaultSink: 'fresh' });
+    await invokeDesktop('native_keep_awake', { on: true });
+    expect(invoke).toHaveBeenLastCalledWith('core_call', { method: 'power.keepAwake', params: { on: true } });
+    await invokeDesktop('native_calendar_fetch', { request: { provider: 'caldav' } });
+    expect(invoke).toHaveBeenLastCalledWith('core_call', { method: 'calendar.send', params: { request: { provider: 'caldav' } } });
+    // Linux sink names for "Record sound from" still come from the shell.
+    await invokeDesktop('native_system_audio_outputs');
+    expect(invoke).toHaveBeenLastCalledWith('native_system_audio_outputs', undefined);
+  });
+
   it('sends raw bodies with the method and params in headers', async () => {
     const invoke = vi.fn<Invoke>(async () => new ArrayBuffer(4));
     shell(invoke);

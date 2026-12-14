@@ -110,6 +110,22 @@ export const CORE_ROUTES: Record<string, Route> = {
   native_recording_read: (a) => coreCallRaw('recordings.read', { meetingId: a?.meetingId, track: a?.track ?? '' }),
   native_recording_delete: call('recordings.delete'),
   native_settings_load: () => coreCall('settings.get'),
+  // host work (the core does it while it records, window or not)
+  native_audio_diag_start: async () => {
+    // The core already logs while it records: keep that log, start one otherwise.
+    const running = await coreCall<{ start?: unknown } | null>('audio.soundLogPeek');
+    return running?.start ?? coreCall('audio.soundLogStart');
+  },
+  native_audio_diag_peek: call('audio.soundLogPeek'),
+  native_audio_diag_stop: call('audio.soundLogStop'),
+  native_keep_awake: (a) => coreCall('power.keepAwake', { on: !!a?.on }),
+  native_storage_usage: call('storage.usage'),
+  // calendar requests (allow-listed and logged by the core)
+  native_calendar_test: (a) => coreCall('calendar.test', { request: a?.request }),
+  native_calendar_probe: (a) => coreCall('calendar.probe', { request: a?.request }),
+  native_calendar_create: (a) => coreCall('calendar.send', { request: a?.request }),
+  native_calendar_fetch: (a) => coreCall('calendar.send', { request: a?.request }),
+  native_calendar_thunderbird: call('calendar.thunderbird'),
   // meeting folders
   native_storage_dir: async () => (await coreCall<{ path: string }>('mirror.dir')).path,
   native_save_file: (a) => coreCall('mirror.writeFile', (a?.request as Record<string, unknown>) ?? {}),
