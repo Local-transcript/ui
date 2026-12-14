@@ -75,7 +75,7 @@ import type { ActionIssueResult, GitlabConfig, GitlabUploadResult, IssueOverride
 import { getGitlabConfig, setGitlabConfig } from '../integrations/gitlab-store';
 import { buildTransport, DEFAULT_CALENDAR_CONFIG, eventUid } from '../integrations/calendar';
 import type { CalendarConfig, CalendarCreateResult, CalendarEventDraft, CalendarProvider, ServerEvent } from '../integrations/calendar';
-import { fetchServerEvents } from '../integrations/calendar';
+import { fetchServerEvents, parseFetchResponse } from '../integrations/calendar';
 import { getCalendarConfig, setActiveCalendarProvider, setCalendarConfig } from '../integrations/calendar-store';
 
 import { createLlmClient, DEFAULT_LLM_CONFIG, summaryDestination } from '../integrations/llm';
@@ -1165,6 +1165,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const fetchCalendarEvents = useCallback(
     async (start: Date, end: Date): Promise<ServerEvent[]> => {
       if (!isDesktopApp()) return [];
+      if (isCoreApp()) {
+        // The core makes (and logs) the request; reading the reply stays here.
+        const { provider, raw } = await coreCall<{ provider: CalendarProvider; raw: string }>('calendar.list', {
+          start: start.getTime(),
+          end: end.getTime(),
+          config: calendarConfig,
+        });
+        return parseFetchResponse(provider, raw, { start, end });
+      }
       logNetwork(calendarConfig.serverUrl || 'graph.microsoft.com', 'Listed calendar events', 'Account + date range');
       return fetchServerEvents(calendarConfig, start, end);
     },
@@ -1174,6 +1183,21 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const lastEventAtRef = useRef(0);
   const createCalendarEvent = useCallback(
     async (meetingId: string, draft: CalendarEventDraft, item?: string): Promise<CalendarCreateResult> => {
+      if (isCoreApp()) {
+        // The core sends it, logs it and records it on the meeting.
+        const followupUrl = calendarPrefs().followupCalendar.trim();
+        await coreCall('calendar.createEvent', {
+          meetingId,
+          draft,
+          ...(item ? { item } : {}),
+          ...(followupUrl ? { calendarUrl: followupUrl } : {}),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          config: calendarConfig,
+        });
+        const fresh = await getMeeting(meetingId);
+        if (fresh) setDetailMeeting((d) => (d && d.id === meetingId ? fresh : d));
+        return { provider: calendarConfig.provider };
+      }
       const meeting = await getMeeting(meetingId);
       if (!meeting) throw new Error('Meeting not found');
       // Strictly increasing: events created back to back keep distinct UIDs.

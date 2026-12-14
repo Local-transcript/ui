@@ -141,6 +141,12 @@ test.beforeAll(async () => {
     req.on('end', () => {
       llmRequests.push(`${req.method} ${req.url} ${body}`);
       res.setHeader('content-type', 'application/json');
+      // …and a CalDAV calendar.
+      if (req.url?.startsWith('/dav/me/')) {
+        if (req.method === 'PUT') return void res.writeHead(201).end();
+        res.setHeader('content-type', 'text/xml');
+        return void res.writeHead(207).end('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>');
+      }
       // The same server plays GitLab (the core calls it, not the page).
       if (req.url?.startsWith('/api/v4/')) {
         if (req.headers['private-token'] !== 'glpat-test') return void res.writeHead(401).end('{"message":"401"}');
@@ -157,6 +163,13 @@ test.beforeAll(async () => {
   await core.call('settings.set', {
     key: 'gitlab-config',
     value: { url: `http://127.0.0.1:${port}`, project: 'team/notes', token: 'glpat-test', target: 'wiki', branch: 'main' },
+  });
+  await core.call('settings.set', {
+    key: 'calendar-config',
+    value: {
+      activeProvider: 'caldav',
+      configs: { caldav: { provider: 'caldav', serverUrl: `http://127.0.0.1:${port}/dav/me/`, protocol: 'http', port: '', username: 'me', password: 'pw', token: '', calendarUrl: '', useNtlm: false } },
+    },
   });
   await core.call('settings.set', { key: 'llm-config', value: { preset: 'ollama', baseUrl: `http://127.0.0.1:${port}/v1`, completionsPath: '/chat/completions', apiKey: '', model: 'llama3.1' } });
 });
@@ -315,6 +328,19 @@ test('the old webview data moves into the core; play, transcribe, reopen, delete
   expect(withIssue.gitlabActionIssues.map((i) => i.iid)).toEqual([5]);
   const log = ((await core.call('settings.get', {})).result as Record<string, string>)['network-log'];
   expect(JSON.parse(log).filter((e: { why: string }) => e.why.startsWith('Created 1 issue')).length).toBe(1);
+
+  // 5c. The same item becomes a calendar event: the core builds the .ics,
+  // sends it to the (local, private-address) CalDAV server and records it.
+  await page.getByRole('tab', { name: /Summary/ }).click();
+  await route(page, 'ship it', 'Calendar');
+  await page.getByRole('tab', { name: /Calendar/ }).click();
+  const card = page.getByRole('region', { name: 'Calendar event' });
+  await card.getByRole('button', { name: 'Add 1 event' }).click();
+  await expect(card.getByRole('list', { name: 'Created calendar events' })).toContainText('ship it', { timeout: 15_000 });
+  const put = llmRequests.find((r) => r.startsWith('PUT /dav/me/legacy-1-'))!;
+  expect(put).toContain('SUMMARY:ship it');
+  const withEvent = (await core.call('db.get', { store: 'meetings', key: 'legacy-1' })).result as { calendarEvents: { item?: string }[] };
+  expect(withEvent.calendarEvents.map((e) => e.item)).toEqual(['Ana: ship it']);
 
   // 6. Delete: gone from the core — record, lines and audio.
   await page.getByRole('tab', { name: /Export/ }).click();
