@@ -123,7 +123,9 @@ test('an unplugged microphone stops cleanly and keeps what was recorded', async 
   await expect(page).toHaveURL(/#\/meeting\//);
   const id = meetingIdFromUrl(page.url());
   expect((await chunksOf(page, id)).length).toBeGreaterThanOrEqual(1);
-  expect(await decodedSeconds(page, id)).toBeGreaterThan(5);
+  // At least the saved 5 s chunk; whether WebKit also flushes the partial
+  // chunk when a track ends is timing-dependent (flaked on macOS runners).
+  expect(await decodedSeconds(page, id)).toBeGreaterThanOrEqual(4.9);
 });
 
 test('refuses to record when recordings could not be stored durably', async ({ page }) => {
