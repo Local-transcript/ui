@@ -109,10 +109,16 @@ pub async fn native_storage_file_size(app: AppHandle, relative_path: String) -> 
         .await
 }
 
-/// Reveal the storage folder in the system file manager.
+/// Reveal the storage folder in the system file manager. `path`: the folder
+/// local-transcript-core reports (`mirror.dir`); it must be an existing
+/// absolute directory.
 #[tauri::command]
-pub fn native_open_storage_dir(app: AppHandle) -> Result<(), String> {
-    let dir = storage_root(&app)?;
+pub fn native_open_storage_dir(app: AppHandle, path: Option<String>) -> Result<(), String> {
+    let dir = match path.map(PathBuf::from) {
+        Some(p) if p.is_absolute() && p.is_dir() => p,
+        Some(p) => return Err(format!("Not a folder: {}", p.display())),
+        None => storage_root(&app)?,
+    };
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else if cfg!(target_os = "windows") {

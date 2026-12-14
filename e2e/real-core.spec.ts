@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -125,6 +125,7 @@ test.beforeAll(async () => {
     WHISPER_CLI_PATH: cli,
     LT_LEGACY_DATA_DIR: join(root, 'legacy-data'),
     LT_LEGACY_CONFIG_DIR: join(root, 'legacy-config'),
+    LTC_MIRROR_DIR: join(root, 'folders'),
   };
   daemon = spawn(LTCD!, [], { env, stdio: ['ignore', 'ignore', 'inherit'] });
   for (let i = 0; i < 50 && !core; i++) {
@@ -269,6 +270,11 @@ test('the old webview data moves into the core; play, transcribe, reopen, delete
   };
   expect(meeting.transcriptionStatus).toBe('completed');
 
+  // The core copied the transcript to the meeting folder by itself.
+  await expect
+    .poll(() => readFile(join(root, 'folders', 'Legacy-standup-legacy-1', 'transcript.txt'), 'utf8').catch(() => ''))
+    .toContain('Hello from the core');
+
   // 4b. Summarize: the core reads the transcript and calls the assistant.
   await page.getByRole('tab', { name: /Summary/ }).click();
   await page.getByRole('button', { name: 'Summarize with LLM' }).click();
@@ -324,6 +330,11 @@ test('records through the core and plays it back', async ({ page }) => {
   const id = meetingIdFromUrl(page.url());
   const tracks = (await core.call('recordings.list', { meetingId: id })).result as { chunks: string[] }[];
   expect(tracks.flatMap((t) => t.chunks).length).toBeGreaterThanOrEqual(1);
+  // The audio went straight into the meeting folder while recording.
+  const folders = await readdir(join(root, 'folders'));
+  const folder = folders.find((f) => f.startsWith('Core-recording-'));
+  expect(folder).toBeTruthy();
+  expect((await readFile(join(root, 'folders', folder!, 'audio.ogg'))).subarray(0, 4).toString()).toBe('OggS');
   const playback = page.getByRole('region', { name: 'Recording playback' });
   await playback.getByRole('button', { name: 'Play' }).click();
   await expect(playback.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 15_000 });

@@ -7,6 +7,7 @@ import { getSegments } from '../../storage/transcripts';
 import { diskFileSize, saveBlobToDisk, saveFileToDisk } from '../../platform/desktop-storage';
 import { Mp4StreamRepair } from '../../audio/mp4-repair';
 import { namedSegments } from '../../domain/speakers';
+import { coreCall, isCoreApp } from '../../platform/core';
 
 const encoder = new TextEncoder();
 
@@ -49,6 +50,11 @@ export async function mirrorMeetingToDisk(
   meeting: Meeting,
   audio: MirrorAudio = 'if-missing',
 ): Promise<string[]> {
+  // The core writes the folder from its own copy of the meeting (it also does
+  // after Stop and after each transcription by itself).
+  if (isCoreApp()) {
+    return (await coreCall<{ written: string[] }>('mirror.meeting', { meetingId: meeting.id, audio })).written;
+  }
   const folder = folderName(meeting);
   const written: string[] = [];
   const tracks = meeting.tracks?.length ? meeting.tracks : [''];

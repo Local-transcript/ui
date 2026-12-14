@@ -78,11 +78,11 @@ type Route = (args: Args) => Promise<unknown>;
 const call = (method: string, pick?: (a: Record<string, unknown>) => Record<string, unknown>): Route =>
   (args) => coreCall(method, pick ? pick(args ?? {}) : (args ?? {}));
 
-/** Root of the meeting-folder mirror (still written by the shell). */
+/** Root of the meeting folders (the core writes them). */
 async function mirrorRoot(): Promise<string | null> {
-  const t = internals();
-  if (!t) return null;
-  return t.invoke<string>('native_storage_dir').catch(() => null);
+  return coreCall<{ path: string }>('mirror.dir')
+    .then((r) => r.path)
+    .catch(() => null);
 }
 
 function joinPath(root: string, rel: string): string {
@@ -110,6 +110,16 @@ export const CORE_ROUTES: Record<string, Route> = {
   native_recording_read: (a) => coreCallRaw('recordings.read', { meetingId: a?.meetingId, track: a?.track ?? '' }),
   native_recording_delete: call('recordings.delete'),
   native_settings_load: () => coreCall('settings.get'),
+  // meeting folders
+  native_storage_dir: async () => (await coreCall<{ path: string }>('mirror.dir')).path,
+  native_save_file: (a) => coreCall('mirror.writeFile', (a?.request as Record<string, unknown>) ?? {}),
+  native_storage_file_size: (a) => coreCall('mirror.fileSize', { relativePath: a?.relativePath }),
+  native_set_storage_dir: async (a) =>
+    (await coreCall<{ path: string }>('mirror.setDir', { path: a?.path ?? '', moveFiles: !!a?.moveFiles })).path,
+  native_open_storage_dir: async () => {
+    const path = await mirrorRoot();
+    return internals()!.invoke('native_open_storage_dir', path ? { path } : {});
+  },
   native_settings_set: call('settings.set'),
   // recording
   native_recorder_devices: call('recording.devices'),
