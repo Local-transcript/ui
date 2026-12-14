@@ -100,6 +100,7 @@ import { detectSpeakers } from '../features/meetings/diarize';
 import { namedSegments } from '../domain/speakers';
 import { keepAwake } from '../platform/system';
 import { logNetwork } from '../platform/network-log';
+import { coreCall, isCoreApp } from '../platform/core';
 import { recordingPrefs, wrapPrefs, keepAudio, calendarPrefs } from './preferences';
 import { StopTrace, formatStopTrace, nextPaint } from '../domain/stop-trace';
 
@@ -1202,6 +1203,22 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         throw new Error('Transcribe the meeting before summarizing it');
       }
       setSummarizing((cur) => ({ ...cur, [meetingId]: true }));
+      if (isCoreApp()) {
+        // The core reads the transcript, calls the assistant, logs the
+        // request and saves the summary.
+        try {
+          const summary = await coreCall<MeetingSummary>('summary.run', { meetingId, config: llmConfig });
+          const updated = await getMeeting(meetingId);
+          if (updated) setDetailMeeting((d) => (d && d.id === meetingId ? updated : d));
+          return summary;
+        } finally {
+          setSummarizing((cur) => {
+            const next = { ...cur };
+            delete next[meetingId];
+            return next;
+          });
+        }
+      }
       let result: Awaited<ReturnType<ReturnType<typeof createLlmClient>['summarize']>>;
       try {
         const segments = namedSegments(await getSegments(meetingId), meeting.speakerNames);

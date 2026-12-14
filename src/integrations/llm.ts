@@ -24,6 +24,7 @@
  */
 
 import { invokeDesktop, isDesktopApp } from '../platform/desktop';
+import { coreCall, isCoreApp } from '../platform/core';
 
 export type LlmPreset = 'openai' | 'ollama' | 'openwebui' | 'opencode' | 'claude' | 'anthropic' | 'custom';
 
@@ -248,6 +249,8 @@ export class LlmClient {
 
   /** Minimal round-trip check; returns the model names the endpoint reports. */
   async testConnection(): Promise<{ models: string[] }> {
+    // With the core, the core makes the request (and logs it).
+    if (isCoreApp()) return coreCall<{ models: string[] }>('summary.test', { config: this.config });
     if (this.config.preset === 'opencode') {
       const status = await getOpencodeStatus();
       if (!status.available) {
@@ -273,6 +276,9 @@ export class LlmClient {
   }
 
   async summarize(title: string, transcriptMarkdown: string): Promise<LlmSummaryResult> {
+    if (isCoreApp()) {
+      return coreCall<LlmSummaryResult>('summary.text', { title, transcript: transcriptMarkdown, config: this.config });
+    }
     if (this.config.preset === 'opencode') {
       return this.summarizeViaOpencode(title, transcriptMarkdown);
     }
@@ -350,6 +356,7 @@ export interface ClaudeStatus {
 }
 
 export async function getClaudeStatus(): Promise<ClaudeStatus> {
+  if (isCoreApp()) return (await coreCall<{ claude: ClaudeStatus }>('summary.agents')).claude;
   if (!isDesktopApp()) throw new Error('The Claude Code provider needs the desktop app.');
   return invokeDesktop<ClaudeStatus>('native_claude_status');
 }
@@ -368,6 +375,7 @@ export interface OpencodeStatus {
 }
 
 export async function getOpencodeStatus(): Promise<OpencodeStatus> {
+  if (isCoreApp()) return (await coreCall<{ opencode: OpencodeStatus }>('summary.agents')).opencode;
   if (!isDesktopApp()) throw new Error('The OpenCode provider needs the desktop app.');
   return invokeDesktop<OpencodeStatus>('native_opencode_status');
 }

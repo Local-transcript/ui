@@ -3,6 +3,7 @@ import type { Page } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -73,6 +74,8 @@ class CoreClient {
 let root = '';
 let daemon: ChildProcess | undefined;
 let core: CoreClient;
+let llm: Server | undefined;
+const llmRequests: string[] = [];
 
 /** A 4 s 16 kHz mono WAV: speech-like bursts of a falling tone. */
 function wav(): Buffer {
@@ -129,12 +132,26 @@ test.beforeAll(async () => {
     core = await CoreClient.open(join(root, 'core.sock')).catch(() => undefined as unknown as CoreClient);
   }
   expect(core, 'ltcd did not start').toBeTruthy();
+  // A local OpenAI-compatible assistant; the core (not the page) calls it.
+  llm = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      llmRequests.push(`${req.method} ${req.url} ${body}`);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: '# TL;DR\nThe core summarized this.\n# Key points\n- Point one\n# Action items\n- Ana: ship it' } }] }));
+    });
+  });
+  await new Promise<void>((r) => llm!.listen(0, '127.0.0.1', () => r()));
+  const port = (llm.address() as { port: number }).port;
+  await core.call('settings.set', { key: 'llm-config', value: { preset: 'ollama', baseUrl: `http://127.0.0.1:${port}/v1`, completionsPath: '/chat/completions', apiKey: '', model: 'llama3.1' } });
 });
 
 test.afterAll(async () => {
   await core?.call('core.shutdown', { whenIdle: false }).catch(() => undefined);
   core?.close();
   daemon?.kill();
+  llm?.close();
   if (root) await rm(root, { recursive: true, force: true });
 });
 
@@ -252,9 +269,20 @@ test('the old webview data moves into the core; play, transcribe, reopen, delete
   };
   expect(meeting.transcriptionStatus).toBe('completed');
 
+  // 4b. Summarize: the core reads the transcript and calls the assistant.
+  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('button', { name: 'Summarize with LLM' }).click();
+  await expect(page.getByText('The core summarized this.')).toBeVisible({ timeout: 15_000 });
+  expect(llmRequests.some((r) => r.startsWith('POST /v1/chat/completions') && r.includes('Hello from the core'))).toBe(true);
+  const summarized = (await core.call('db.get', { store: 'meetings', key: 'legacy-1' })).result as {
+    summary: { keyPoints: string[]; actionItems: string[] };
+  };
+  expect(summarized.summary.keyPoints).toEqual(['Point one']);
+  expect(summarized.summary.actionItems).toEqual(['Ana: ship it']);
+
   // 5. Reopen: still there (from the core, not the webview).
   await page.reload();
-  await expect(page.getByText('Hello from the core').first()).toBeVisible();
+  await expect(page.getByText('The core summarized this.')).toBeVisible();
 
   // 6. Delete: gone from the core — record, lines and audio.
   await page.getByRole('tab', { name: /Export/ }).click();
