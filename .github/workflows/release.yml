@@ -230,9 +230,13 @@ jobs:
           else
             echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set — building without in-app update artifacts."
           fi
+          # Tauri merges --config files with arrays REPLACED, so the engine's and the
+          # core's externalBin must be combined into one list (passed last).
+          node scripts/sidecars-config.mjs src-tauri/tauri.engine.conf.json src-tauri/tauri.core.conf.json \
+            > src-tauri/tauri.sidecars.conf.json
           npm run tauri:build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
             --config src-tauri/tauri.engine.conf.json --config src-tauri/tauri.diarize.conf.json \
-            --config src-tauri/tauri.core.conf.json "${extra[@]}"
+            --config src-tauri/tauri.core.conf.json "${extra[@]}" --config src-tauri/tauri.sidecars.conf.json
 
       - name: Collect installers
         shell: bash
