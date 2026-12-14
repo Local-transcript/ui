@@ -25,7 +25,9 @@ describe('core mode', () => {
   });
 
   it('routes the old command names to core methods and leaves the rest to the shell', async () => {
-    const invoke = vi.fn<Invoke>(async (cmd) => (cmd === 'native_storage_dir' ? '/home/u/Documents/Local Transcribe' : 'ok'));
+    const invoke = vi.fn<Invoke>(async (cmd, args) =>
+      cmd === 'core_call' && (args as { method: string }).method === 'mirror.dir' ? { path: '/home/u/Documents/Local Transcribe' } : 'ok',
+    );
     shell(invoke);
     setCoreMode(true);
     await invokeDesktop('server_db_get', { store: 'meetings', key: 'm1' });
