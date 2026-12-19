@@ -18,8 +18,7 @@ describe('updater manifest', () => {
       'LocalTranscriber_0.1.2_linux_amd64.AppImage', 'LocalTranscriber_0.1.2_linux_amd64.AppImage.sig',
       'LocalTranscriber_0.1.2_linux_amd64.deb',
     ]),
-    release('v0.1.2-macos', ['LocalTranscriber_0.1.2_macos_arm64.app.tar.gz', 'LocalTranscriber_0.1.2_macos_arm64.app.tar.gz.sig'], { draft: true }),
-    release('v0.1.1-macos', ['LocalTranscriber_0.1.1_macos_arm64.app.tar.gz', 'LocalTranscriber_0.1.1_macos_arm64.app.tar.gz.sig']),
+    release('v0.1.3-ubuntu', ['LocalTranscriber_0.1.3_linux_amd64.AppImage', 'LocalTranscriber_0.1.3_linux_amd64.AppImage.sig'], { draft: true }),
     release('updater', []),
   ];
 
@@ -27,6 +26,13 @@ describe('updater manifest', () => {
     const plan = planManifest(releases);
     expect(plan.version).toBe('0.1.2');
     expect(plan.entries.map((e) => e.key).sort()).toEqual(['linux-x86_64', 'windows-x86_64']);
+  });
+
+  it('ignores macOS releases (macOS is not supported)', () => {
+    const mac = release('v0.1.3-macos', ['LocalTranscriber_0.1.3_macos_arm64.app.tar.gz', 'LocalTranscriber_0.1.3_macos_arm64.app.tar.gz.sig']);
+    const plan = planManifest([...releases, mac]);
+    expect(plan.version).toBe('0.1.2');
+    expect(plan.entries.map((e) => e.key).some((k) => k.startsWith('darwin'))).toBe(false);
   });
 
   it('never offers a canary pre-release to the stable updater', () => {

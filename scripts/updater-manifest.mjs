@@ -1,9 +1,9 @@
 /**
  * Build the Tauri updater manifest (latest.json) from the repo's PUBLISHED
- * per-platform releases (`v<version>-windows|macos|ubuntu`, drafts ignored).
+ * per-platform releases (`v<version>-windows|ubuntu`, drafts ignored; macOS is not supported).
  * The newest version wins; only platforms already published at that version
  * are listed, each pointing at its signed update artifact:
- *   windows: NSIS -setup.exe   macos: .app.tar.gz   linux: .AppImage
+ *   windows: NSIS -setup.exe   linux: .AppImage
  *
  * Usage (CI, see .github/workflows/update-manifest.yml):
  *   gh api --paginate repos/OWNER/REPO/releases > releases.json
@@ -12,16 +12,14 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const TAG = /^v(\d+)\.(\d+)\.(\d+)-(windows|macos|ubuntu)$/;
+const TAG = /^v(\d+)\.(\d+)\.(\d+)-(windows|ubuntu)$/;
 /** Test releases: v<x.y.z>-canary.<n>-<platform>; the app inside reports <x.y.z>-<n>. */
-const CANARY_TAG = /^v(\d+)\.(\d+)\.(\d+)-canary\.(\d+)-(windows|macos|ubuntu)$/;
+const CANARY_TAG = /^v(\d+)\.(\d+)\.(\d+)-canary\.(\d+)-(windows|ubuntu)$/;
 
 /** Update artifact name suffix → Tauri platform key. */
 export const ARTIFACTS = [
   { match: /_windows_x64-setup\.exe$/, key: 'windows-x86_64' },
   { match: /_windows_arm64-setup\.exe$/, key: 'windows-aarch64' },
-  { match: /_macos_arm64\.app\.tar\.gz$/, key: 'darwin-aarch64' },
-  { match: /_macos_x64\.app\.tar\.gz$/, key: 'darwin-x86_64' },
   { match: /_linux_amd64\.AppImage$/, key: 'linux-x86_64' },
   { match: /_linux_arm64\.AppImage$/, key: 'linux-aarch64' },
 ];

@@ -85,7 +85,8 @@ command ends; `local-transcribe --cli --help` lists everything.
 - **Windows** — needs the WebView2 runtime (preinstalled on Win 10/11).
   The GPU card is hidden: GPU acceleration comes from the whisper.cpp build
   itself (CUDA/Vulkan), no app step needed.
-- **macOS** — not supported for now: no macOS builds or CI. The macOS code
+- **macOS** — not supported: no macOS builds, release notes, update entries or CI
+  (the last macOS build is 0.1.28, in the old repository). The macOS code
   paths (CoreAudio tap, `Info.plist`, Metal engine build) are kept for later.
 
 ## Quickstart
