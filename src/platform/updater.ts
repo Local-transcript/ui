@@ -37,6 +37,15 @@ export function setTestReleases(value: boolean): void {
   setPref(TEST_RELEASES_KEY, String(value));
 }
 
+/**
+ * In-app updates are OFF for now (user decision, 2026-12-19): releases are not
+ * signed for the updater, so there is no update feed. The app never checks on
+ * launch, and Settings → App tells people to download the new version (or
+ * re-run the one-line install). Flip to true once release.yml signs updater
+ * artifacts (TAURI_SIGNING_PRIVATE_KEY) and the update-manifest job is back.
+ */
+export const UPDATES_ENABLED = false;
+
 export function checkForUpdate(): Promise<UpdateInfo> {
   return invokeDesktop<UpdateInfo>('native_update_check', { channel: getTestReleases() ? 'canary' : 'stable' });
 }

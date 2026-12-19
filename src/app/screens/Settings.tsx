@@ -52,6 +52,7 @@ import { LiveTranscriptionSettings, AutoTranscribeSettings } from '../components
 import { RemoteTranscriptionSettings } from '../components/RemoteTranscription.tsx';
 import { nativeRecordingEnabled, setNativeRecordingEnabled } from '../../audio/native-recorder';
 import {
+  UPDATES_ENABLED,
   getAutoCheck,
   getUpdateProgress,
   installUpdate,
@@ -79,7 +80,7 @@ const SECTIONS: Array<[SettingsTab, string, string]> = [
   ['integrations', 'GitLab & calendar', 'Issues, wiki, events'],
   ['storage', 'Storage & privacy', 'Disk, keeping audio, network'],
   ['appearance', 'Appearance', 'Colours, depth, motion'],
-  ['app', 'App & updates', 'Updates, shortcuts, diagnostics'],
+  ['app', 'App', 'Version, shortcuts, diagnostics'],
 ];
 
 export function Settings(): React.JSX.Element {
@@ -328,6 +329,27 @@ export function Settings(): React.JSX.Element {
 
       {tab === 'app' && (
       <>
+      {!UPDATES_ENABLED ? (
+      <section className="card" aria-label="Updates">
+        <div className="model-title">
+          <strong>Updates</strong>
+        </div>
+        <div className="muted">
+          Automatic updates are off for now: the app never checks for a new version on its own.
+          To update, download the new version from the website (or run the one-line install
+          again) and install it over this one. Your recordings, transcripts and settings are kept.
+        </div>
+        <div className="btn-row">
+          <button
+            className="btn"
+            type="button"
+            onClick={() => void openExternalUrl('https://transcript.sierock.com/#download')}
+          >
+            Open the download page
+          </button>
+        </div>
+      </section>
+      ) : (
       <section className="card" aria-label="Updates">
         <div className="model-title">
           <strong>Updates</strong>
@@ -437,6 +459,7 @@ export function Settings(): React.JSX.Element {
           </>
         )}
       </section>
+      )}
       <AppCards />
       </>
       )}

@@ -182,7 +182,7 @@ all run on this computer. It goes online **only when you click something**:
 | What | When | Where |
 | --- | --- | --- |
 | Speech model download | You click Download / Set up transcription | Hugging Face (`ggerganov/whisper.cpp`) |
-| Update check | You click **Check for updates**, or turn on the launch check (off by default); **Include test releases** reads the canary manifest | GitHub releases |
+| Update check | Nothing for now: in-app updates are off (`UPDATES_ENABLED = false`). In 0.2.0, only if you click **Check for updates** or turned on the launch check | GitHub releases |
 | GitLab sharing | You click Upload / Test connection / Create GitLab issues / Post to wiki / Load my projects & groups / Load members; the issue step also lists project members and refreshes issue states | Your GitLab server |
 | Company calendar | You open Calendar, test, detect or approve an event (invitees you typed get the server's invitation e-mail) | Your calendar server |
 | Transcription server (Open WebUI) | You turned it on in Settings → Models and click Transcribe / Test connection (or Transcribe after recording is on): the recording's speech goes there as 16 kHz WAV pieces | The server you configured |
@@ -256,6 +256,11 @@ Every release includes `SHA256SUMS.txt`; files are named
 3. The two releases are created as **drafts** — review them on GitHub and publish.
 
 ### In-app updates
+
+> **Off for now.** The app doesn't check for updates (`UPDATES_ENABLED = false` in
+> `src/platform/updater.ts`); people update by installing the new version from
+> transcript.sierock.com or re-running the one-line install. What follows describes the
+> updater as it works when it is turned back on.
 
 Settings → App → **Updates** checks GitHub on demand (and on launch only if you turn that on)
 and, on a click, downloads, verifies, installs and restarts

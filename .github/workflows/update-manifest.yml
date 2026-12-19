@@ -6,9 +6,8 @@
 # release.yml publishes directly, or by hand (Actions → Update manifest).
 name: Update manifest
 
+# Off for now (in-app updates are disabled): runs only by hand.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:

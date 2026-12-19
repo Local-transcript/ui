@@ -35,7 +35,7 @@ import { deleteRecording, estimateStorage, isStorageLow, listChunkNames, listTra
 import { trackSpeakerLabel } from '../domain/meeting';
 import { invokeDesktop, isDesktopApp } from '../platform/desktop';
 import { getPref, setPref } from '../platform/prefs';
-import {
+import { UPDATES_ENABLED,
   checkForUpdate,
   getAutoCheck,
   setLastCheck,
@@ -456,7 +456,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   // Launch check (desktop, opt-out in Settings): only tells the user a new
   // version exists; installing always needs a click.
   useEffect(() => {
-    if (!isDesktopApp() || !getAutoCheck()) return;
+    if (!UPDATES_ENABLED || !isDesktopApp() || !getAutoCheck()) return;
     const t = window.setTimeout(() => void checkUpdates().catch(() => undefined), 5000);
     return () => window.clearTimeout(t);
   }, [checkUpdates]);

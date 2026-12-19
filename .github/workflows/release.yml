@@ -304,18 +304,7 @@ jobs:
           fail_on_unmatched_files: true
           draft: ${{ needs.prepare.outputs.canary != 'true' && (github.event_name == 'workflow_dispatch' && inputs.draft || github.event_name == 'push') }}
           prerelease: ${{ needs.prepare.outputs.canary == 'true' || (github.event_name == 'workflow_dispatch' && inputs.prerelease) }}
-
-  update-manifest:
-    name: Refresh in-app update manifest
-    needs: [publish]
-    # Drafts are not downloadable yet: publishing a draft by hand fires
-    # update-manifest.yml (release: published) instead.
-    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !inputs.draft && inputs.publish }}
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Run update-manifest workflow
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run update-manifest.yml --repo "${{ github.repository }}" --ref "${{ github.event.repository.default_branch }}"
+  # The in-app update feed (update-manifest.yml → latest.json) is off for now:
+  # updates are manual (UPDATES_ENABLED = false in src/platform/updater.ts).
+  # To bring it back, restore the update-manifest job from git history and set
+  # TAURI_SIGNING_PRIVATE_KEY.
