@@ -36,6 +36,16 @@ describe('privacy: network access is limited to user-initiated features', () => 
     ]);
   });
 
+  it('the agent is reached in one place, and only from the Chat panel', () => {
+    // core.ts forwards what it is given; the names of the calls are in agent.ts.
+    expect(matching('src', /\.tsx?$/, /['"]agent\.\w+['"]/)).toEqual(['src/platform/agent.ts']);
+    expect(matching('src', /\.tsx?$/, /\bagentApi\b/)).toEqual(['src/app/agent-chat.ts', 'src/platform/agent.ts']);
+    expect(matching('src', /\.tsx?$/, /agentChat\.(open|send|connect)\(/)).toEqual([
+      'src/app/App.tsx', // the Chat item in the navigation
+      'src/app/components/ChatPanel.tsx', // Connect and Send
+    ]);
+  });
+
   it('native code runs curl only for clicked downloads and the configured calendar', () => {
     expect(matching('src-tauri/src', /\.rs$/, /command\("curl"\)|"curl"/)).toEqual([
       'src-tauri/src/calendar.rs', // calendar the user configured

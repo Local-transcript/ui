@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface Props {
   /** Button label before the user is asked. */
@@ -22,10 +22,23 @@ export function ConfirmButton({
   children, prompt, confirmLabel, onConfirm, className = 'btn', skipConfirm = false, disabled,
 }: Props): React.JSX.Element {
   const [asking, setAsking] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const cancelled = useRef(false);
+
+  // Back to the button that asked, so the keyboard does not lose its place.
+  useEffect(() => {
+    if (!asking && cancelled.current) button.current?.focus();
+    cancelled.current = false;
+  }, [asking]);
+  const cancel = (): void => {
+    cancelled.current = true;
+    setAsking(false);
+  };
 
   if (!asking) {
     return (
       <button
+        ref={button}
         type="button"
         className={className}
         disabled={disabled}
@@ -36,7 +49,16 @@ export function ConfirmButton({
     );
   }
   return (
-    <span className="btn-row" role="group" aria-label={prompt} onKeyDown={(e) => e.key === 'Escape' && setAsking(false)}>
+    <span
+      className="btn-row"
+      role="group"
+      aria-label={prompt}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault(); // this Escape is used up: a panel around it stays open
+        cancel();
+      }}
+    >
       <strong>{prompt}</strong>
       <button
         type="button"
@@ -49,7 +71,7 @@ export function ConfirmButton({
       >
         {confirmLabel}
       </button>
-      <button type="button" className="btn btn-ghostlight" onClick={() => setAsking(false)}>
+      <button type="button" className="btn btn-ghostlight" onClick={cancel}>
         Cancel
       </button>
     </span>

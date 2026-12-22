@@ -1,0 +1,380 @@
+import { expect, test } from './fixtures';
+import type { Page } from '@playwright/test';
+import { FakeCore } from './fake-core';
+
+/** Chat with the user's own agent, against a simulated core (no agent, no account, no network). */
+let core: FakeCore;
+test.beforeEach(() => {
+  core = new FakeCore();
+});
+
+/**
+ * The desktop shell's bridge. To run on the real core, give `installShell` a
+ * client with the same `call(method, params)` (see `CoreClient` in real-core.spec.ts).
+ */
+async function installShell(page: Page, target: Pick<FakeCore, 'call'> = core): Promise<void> {
+  await page.exposeFunction('__core', (method: string, params: Record<string, unknown>) =>
+    target.call(method, params).then((result) => ({ result }), (error: unknown) => ({ error: String(error) })));
+  await page.addInitScript(() => {
+    const w = window as unknown as {
+      __core: (m: string, p: unknown) => Promise<{ result?: unknown; error?: string }>;
+      __opened: string[];
+      __TAURI_INTERNALS__: unknown;
+    };
+    w.__opened = [];
+    w.__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string, args?: { method: string; params?: unknown; url?: string }) => {
+        if (cmd === 'native_open_url') w.__opened.push(args!.url!);
+        if (cmd === 'core_call_raw') return new ArrayBuffer(0);
+        if (cmd !== 'core_call') return null;
+        const r = await w.__core(args!.method, args!.params ?? {});
+        if (r.error !== undefined) throw r.error;
+        return r.result;
+      },
+    };
+  });
+}
+
+const nav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
+const panel = (page: Page) => page.getByRole('region', { name: 'Chat', exact: true });
+const message = (page: Page) => panel(page).getByRole('textbox', { name: 'Message' });
+const log = (page: Page) => panel(page).getByRole('log', { name: 'Messages' });
+
+async function openChat(page: Page, path = '/'): Promise<void> {
+  await installShell(page);
+  await page.goto(path);
+  await nav(page, 'Chat').click();
+}
+
+async function say(page: Page, text: string): Promise<void> {
+  await message(page).fill(text);
+  await message(page).press('Enter');
+  await expect(log(page).getByText(text, { exact: true })).toBeVisible();
+}
+
+/** No sideways scrolling, and every control of the panel inside the window. */
+async function expectFits(page: Page): Promise<void> {
+  const cut = await page.evaluate(() => {
+    const width = document.documentElement.clientWidth;
+    const height = window.innerHeight;
+    const out = [...document.querySelectorAll('#agent-chat, #agent-chat button, #agent-chat textarea')]
+      .filter((el) => !el.closest('[role=log], .chat-list'))
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left < 0 || r.right > width + 0.5 || r.bottom > height + 0.5;
+      })
+      .map((el) => el.textContent);
+    const body = document.querySelector('.chat-body')!;
+    return { out, page: document.documentElement.scrollWidth - width, body: body.scrollWidth - body.clientWidth };
+  });
+  expect(cut).toEqual({ out: [], page: 0, body: 0 });
+}
+
+const SIZES = [
+  { width: 1180, height: 800 },
+  { width: 375, height: 720 },
+];
+const SHOTS = process.env.CHAT_SHOTS;
+async function shot(page: Page, name: string): Promise<void> {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${page.viewportSize()!.width}.png` });
+}
+
+test('nothing about the agent is called before Chat is opened', async ({ page }) => {
+  await installShell(page);
+  await page.goto('/');
+  for (const name of ['Library', 'Settings', 'Home']) await nav(page, name).click();
+  await page.waitForTimeout(800);
+  expect(core.all).toContain('core.hello'); // the bridge works
+  expect(core.calls).toEqual([]);
+  await nav(page, 'Chat').click();
+  await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeVisible();
+  expect(core.calls.map((c) => c.method)).toEqual(['agent.status']);
+});
+
+test('asking for the reply stops when the panel is closed and when the reply ends', async ({ page }) => {
+  core.connected = true;
+  await openChat(page);
+  await say(page, 'Hello');
+  await expect.poll(() => core.count('agent.chat')).toBeGreaterThan(3);
+  const quiet = async () => {
+    await page.waitForTimeout(400); // one that was on its way
+    const calls = core.calls.length;
+    await page.waitForTimeout(1_200);
+    expect(core.calls.length).toBe(calls);
+  };
+  await nav(page, 'Chat').click();
+  await expect(panel(page)).toHaveCount(0);
+  await quiet();
+  core.write('Finished text');
+  await nav(page, 'Chat').click();
+  await expect(log(page).getByText('Finished text')).toBeVisible();
+  core.end();
+  await expect(panel(page).getByText('is writing…')).toHaveCount(0);
+  await quiet();
+});
+
+test('in a browser, and with a core that did not start, it says what is missing', async ({ page }) => {
+  await page.goto('/');
+  await nav(page, 'Chat').click();
+  await expect(panel(page)).toContainText('Chat needs the desktop app.');
+  await page.addInitScript(() => {
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string) => {
+        if (cmd === 'core_call') throw 'The core did not start';
+        return null;
+      },
+    };
+  });
+  await page.reload();
+  await nav(page, 'Chat').click();
+  await expect(panel(page)).toContainText('it did not start');
+});
+
+for (const size of SIZES) {
+  test.describe(`${size.width} px`, () => {
+    test.use({ viewport: size });
+
+    test('from no agent to a finished, a stopped and a failed reply', async ({ page }) => {
+      core.agent = 'not-found';
+      core.delay.set('agent.status', 600);
+      await openChat(page);
+      await expect(panel(page)).toContainText('Looking for your agent…');
+      await shot(page, '01-loading');
+      await expect(panel(page)).toContainText('Claude Code was not found on this computer.');
+      core.delay.clear();
+      await expectFits(page);
+      await shot(page, '02-missing');
+      await panel(page).getByRole('button', { name: 'How to install' }).click();
+      expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(['https://code.claude.com/docs/en/setup']);
+
+      core.agent = 'too-old';
+      await panel(page).getByRole('button', { name: 'Check again' }).click();
+      await expect(panel(page)).toContainText('too old for chat');
+      await shot(page, '03-too-old');
+
+      core.agent = 'ok';
+      await panel(page).getByRole('button', { name: 'Check again' }).click();
+      await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeFocused();
+      await expect(panel(page)).toContainText('goes to Anthropic');
+      await expectFits(page);
+      await shot(page, '04-found');
+      expect(core.count('agent.connect')).toBe(0);
+
+      await panel(page).getByRole('button', { name: 'Connect Claude Code' }).click();
+      await expect(message(page)).toBeFocused();
+      await expect(log(page)).toContainText('goes to Anthropic');
+      await expectFits(page);
+      await shot(page, '05-empty');
+
+      await say(page, 'Hello');
+      core.write('A first line\nwith <b>no HTML</b> and a long word ' + 'x'.repeat(90));
+      await expect(log(page)).toContainText('with <b>no HTML</b>');
+      await expect(panel(page).getByRole('button', { name: 'Send' })).toBeDisabled();
+      await expectFits(page);
+      await shot(page, '06-streaming');
+      core.end();
+      await expect(panel(page).getByRole('status').filter({ hasText: 'Claude Code: A first line' })).toHaveCount(1);
+
+      await say(page, 'Tell me more');
+      core.write('Half of the');
+      await expect(log(page)).toContainText('Half of the');
+      await panel(page).getByRole('button', { name: 'Stop' }).click();
+      await expect(log(page)).toContainText('[!] Stopped.');
+      await expect(log(page)).toContainText('Half of the');
+      await expect(message(page)).toBeFocused();
+      await shot(page, '07-stopped');
+
+      await say(page, 'Once more');
+      core.end('failed', 'Your Claude plan has no messages left until 18:00.');
+      await expect(log(page)).toContainText('[!] Failed. Your Claude plan has no messages left until 18:00.');
+      await expectFits(page);
+      await shot(page, '08-failed');
+    });
+
+    test('one reply at a time: a refused message stays in the field', async ({ page }) => {
+      core.connected = true;
+      await openChat(page);
+      await expect(message(page)).toBeVisible();
+      await core.call('agent.send', { text: 'Asked in another window' });
+      await message(page).fill('Me too');
+      await message(page).press('Enter');
+      await expect(panel(page).getByRole('alert')).toContainText('still writing a reply');
+      await expect(message(page)).toHaveValue('Me too');
+      await expect(panel(page)).toContainText('is writing in another chat');
+      await expectFits(page);
+      await shot(page, '09-busy');
+      await panel(page).getByRole('button', { name: 'Open it' }).click();
+      await expect(log(page)).toContainText('Asked in another window');
+      core.end();
+      await expect(panel(page).getByRole('alert')).toHaveCount(0);
+      await expect(panel(page).getByRole('button', { name: 'Send' })).toBeEnabled();
+    });
+
+    test('chat list: open another chat, start a new one, delete only after a question', async ({ page }) => {
+      core.connected = true;
+      core.deleteNote = 'Claude Code may keep its own copy of this chat.';
+      core.addChat('A plan for the trip', 'Plan a trip', 'Start with the train.');
+      core.addChat('A rather long title about the names of all the things in the garden', 'Names?', 'Rose.');
+      await openChat(page);
+      await expect(log(page)).toContainText('Rose.');
+      await panel(page).getByRole('button', { name: 'Chats (2)' }).click();
+      await expectFits(page);
+      await shot(page, '10-list');
+      await panel(page).getByRole('button', { name: /^A plan for the trip/ }).click();
+      await expect(log(page)).toContainText('Start with the train.');
+      await expect(message(page)).toBeFocused();
+
+      await panel(page).getByRole('button', { name: 'New chat' }).click();
+      await expect(log(page)).not.toContainText('Start with the train.');
+      await say(page, 'Something new');
+      core.end();
+      await panel(page).getByRole('button', { name: 'Chats (3)' }).click();
+      await panel(page).getByRole('button', { name: 'Delete A plan for the trip' }).click();
+      await expect(panel(page).getByRole('group', { name: 'Delete this chat for good?' })).toBeVisible();
+      await expectFits(page);
+      await shot(page, '11-delete');
+      // Escape answers the question; the panel stays open.
+      await page.keyboard.press('Escape');
+      await expect(panel(page).getByRole('button', { name: 'Delete A plan for the trip' })).toBeFocused();
+      expect(core.count('agent.delete')).toBe(0);
+      await panel(page).getByRole('button', { name: 'Delete A plan for the trip' }).click();
+      await panel(page).getByRole('button', { name: 'Delete chat' }).click();
+      await expect(panel(page)).toContainText('may keep its own copy');
+      await expect(panel(page).getByRole('button', { name: 'Chats (2)' })).toBeVisible();
+      expect(core.chats.map((c) => c.title)).not.toContain('A plan for the trip');
+    });
+
+    test('a core that is too old: restart when idle, never while it works', async ({ page }) => {
+      core.old = true;
+      core.busy = true;
+      await openChat(page);
+      const restart = panel(page).getByRole('button', { name: 'Restart background part' });
+      await expect(restart).toBeVisible();
+      await expectFits(page);
+      await shot(page, '12-old-core');
+      await restart.click();
+      await expect(panel(page)).toContainText('It is busy now.');
+      await shot(page, '13-old-core-busy');
+      expect(core.calls.filter((c) => c.method === 'core.shutdown').map((c) => c.params)).toEqual([{ whenIdle: true }]);
+      core.busy = false;
+      await restart.click();
+      await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeVisible();
+    });
+
+    test('all screens are reached from the navigation, with nothing cut off', async ({ page }) => {
+      core.connected = true;
+      await openChat(page);
+      for (const name of ['Home', 'Library', 'Settings', 'Chat']) {
+        const box = (await nav(page, name).boundingBox())!;
+        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+      }
+      if (size.width > 980) {
+        // Beside the screen, and Record is still there, also with a long model name.
+        await page.locator('.model-chip').evaluate((el) => (el.textContent = 'Large v3 turbo (quantised) · ready'));
+        const record = (await page.getByRole('navigation', { name: 'Main' }).getByTitle('Start recording').boundingBox())!;
+        expect(record.x + record.width).toBeLessThanOrEqual(size.width);
+        await nav(page, 'Settings').click();
+        await expect(panel(page)).toBeVisible();
+        await expect(page.getByRole('main')).toBeVisible();
+        await shot(page, '14-beside-settings');
+      } else {
+        // In place of the screen: going to a screen, also the one behind it, closes it.
+        await expect(page.locator('.container')).toBeHidden();
+        await nav(page, 'Home').click();
+        await expect(panel(page)).toHaveCount(0);
+        await expect(page.locator('.container')).toBeVisible();
+        await nav(page, 'Chat').click();
+      }
+      // The shell's notices ("Transcript ready") stay visible and leave the message field free.
+      await page.evaluate(() => document.querySelector('.main')!.insertAdjacentHTML('beforeend', '<div class="notice-toast" id="t">Transcript ready: Weekly planning</div>'));
+      await expect(page.locator('#t')).toBeVisible();
+      const toast = (await page.locator('#t').boundingBox())!;
+      const field = (await message(page).boundingBox())!;
+      expect(toast.x + toast.width <= field.x || toast.y + toast.height <= field.y).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    });
+  });
+}
+
+test('the chat and a half-written message survive other screens, closing and (the chat) a reload', async ({ page }) => {
+  core.connected = true;
+  await openChat(page);
+  await say(page, 'Remember this');
+  core.write('I will.');
+  core.end();
+  await expect(log(page)).toContainText('I will.');
+  await message(page).fill('Half a thou');
+  await nav(page, 'Settings').click();
+  await expect(message(page)).toHaveValue('Half a thou');
+  await nav(page, 'Chat').click();
+  await nav(page, 'Library').click();
+  await nav(page, 'Chat').click();
+  await expect(log(page)).toContainText('I will.');
+  await expect(message(page)).toHaveValue('Half a thou');
+  await page.reload();
+  await nav(page, 'Chat').click();
+  await expect(log(page)).toContainText('I will.');
+});
+
+test('Settings lists the messages the core logged while the app was open', async ({ page }) => {
+  core.connected = true;
+  await openChat(page);
+  await say(page, 'Hello');
+  core.end();
+  await page.goto('/#/settings/storage');
+  const activity = page.getByRole('region', { name: 'Network activity' });
+  await expect(activity).toContainText('Chat with Claude Code');
+});
+
+test('keyboard only: open, connect, write, stop, close', async ({ page }) => {
+  await installShell(page);
+  await page.goto('/');
+  await nav(page, 'Settings').focus();
+  await page.keyboard.press('Tab');
+  await expect(nav(page, 'Chat')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(message(page)).toBeFocused();
+  await page.keyboard.type('Line one');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('line two');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => core.running()?.messages[0]?.text).toBe('Line one\nline two');
+  await expect(message(page)).toHaveValue('');
+  await page.keyboard.press('Shift+Tab');
+  await expect(panel(page).getByRole('button', { name: 'Stop' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(log(page)).toContainText('[!] Stopped.');
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toHaveCount(0);
+  await expect(nav(page, 'Chat')).toBeFocused();
+});
+
+test('a recording goes on during a chat and is saved', async ({ page }) => {
+  page.on('dialog', (d) => void d.accept());
+  core.connected = true;
+  await openChat(page, '/#/new');
+  await nav(page, 'Chat').click();
+  await page.locator('#meeting-title').fill('With chat');
+  await page.getByRole('button', { name: '● Start Recording' }).click();
+  await expect(page.getByRole('region', { name: 'Recording in progress' })).toBeVisible();
+  await nav(page, 'Chat').click();
+  // P and M are recording keys; here they are letters.
+  await message(page).pressSequentially('Pam, map');
+  await log(page).focus();
+  await page.keyboard.press('p');
+  await page.keyboard.press('m');
+  await message(page).press('Enter');
+  await expect(log(page)).toContainText('Pam, map');
+  core.write('Hello');
+  await expect(log(page)).toContainText('Hello');
+  await shot(page, '15-recording');
+  core.end();
+  expect(core.all.filter((m) => /^recording\.(pause|stop)$/.test(m))).toEqual([]);
+  await page.getByRole('button', { name: '■ Stop & save' }).click();
+  await page.getByRole('button', { name: 'Yes, stop & save' }).click();
+  await expect(page).toHaveURL(/#\/meeting\//);
+  expect(core.all.filter((m) => m === 'recording.stop')).toHaveLength(1);
+  await expect(page.getByRole('region', { name: 'Recording playback' })).toBeVisible();
+});

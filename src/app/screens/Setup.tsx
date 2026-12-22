@@ -250,8 +250,8 @@ function Welcome({ next }: { next: () => void }): React.JSX.Element {
       />
       <ul className="promises">
         <li>
-          <span className="mark">[x]</span> <b>Nothing leaves this computer.</b> No account, no cloud, no telemetry. You share a
-          transcript only when you choose to.
+          <span className="mark">[x]</span> <b>Nothing leaves this computer on its own.</b> No account, no cloud, no telemetry. You share a
+          transcript, or write to your agent in Chat, only when you choose to.
         </li>
         <li>
           <span className="mark">[x]</span> <b>Recording never waits for setup.</b> Record now; transcribe later, once a model is

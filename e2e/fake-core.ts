@@ -1,0 +1,237 @@
+/**
+ * A simulated local-transcript-core for the chat (`agent.*`, contract v1),
+ * with just enough storage and recording for the app to run on it. No agent,
+ * no account, no network. Used by `e2e/agent-chat.spec.ts` through the shell
+ * bridge and by `src/app/agent-chat.test.ts` directly. The app only sees
+ * `call(method, params)`, so a client of the real core fits in its place.
+ */
+type Row = Record<string, unknown>;
+interface Message { id: string; role: 'user' | 'agent'; text: string; at: number; state: 'streaming' | 'done' | 'stopped' | 'failed'; error: string | null }
+interface Chat { id: string; title: string; createdAt: number; updatedAt: number; running: boolean; messages: Message[] }
+
+export class FakeCore {
+  /** What the agent on this computer is like. */
+  agent: 'ok' | 'not-found' | 'too-old' | 'error' = 'ok';
+  connected = false;
+  /** A core from before chat; `core.shutdown` replaces it unless `newerCore` is off. */
+  old = false;
+  newerCore = true;
+  /** Transcribing, recording or downloading. */
+  busy = false;
+  /** Refuse the next call of a method with this message. */
+  failNext = new Map<string, string>();
+  /** Milliseconds before a method answers. */
+  delay = new Map<string, number>();
+  deleteNote: string | null = null;
+  /** Write replies by itself, a word at a time (for trying it by hand). */
+  autoReply: string | null = null;
+  chats: Chat[] = [];
+  /** Every `agent.*` and `core.shutdown` call. */
+  calls: { method: string; params: Row; at: number }[] = [];
+  /** Every method, also the ones that are not about chat. */
+  all: string[] = [];
+  private tables = new Map<string, Map<string, Row>>();
+  private settings: Row = { 'migrate.filesImportedAt': 1, 'migrate.webviewImportedAt': 1 };
+  private recording: { id: string; startedAt: number } | null = null;
+  private recorded = new Set<string>();
+  private ids = 0;
+  private clock = Date.now();
+
+  count(method: string): number {
+    return this.calls.filter((c) => c.method === method).length;
+  }
+
+  /** The chat a reply is being written in. */
+  running(): Chat | undefined {
+    return this.chats.find((c) => c.running);
+  }
+
+  addChat(title: string, ...texts: string[]): Chat {
+    const at = this.now();
+    const chat: Chat = {
+      id: `chat-${++this.ids}`, title, createdAt: at, updatedAt: at, running: false,
+      messages: texts.map((text, i) => ({ id: `m-${++this.ids}`, role: i % 2 ? 'agent' : 'user', text, at, state: 'done', error: null })),
+    };
+    this.chats.unshift(chat);
+    return chat;
+  }
+
+  /** The agent writes some more. */
+  write(text: string): void {
+    this.reply().text += text;
+  }
+
+  /** The reply ends. */
+  end(state: Message['state'] = 'done', error: string | null = null): void {
+    Object.assign(this.reply(), { state, error });
+    Object.assign(this.running()!, { running: false, updatedAt: this.now() });
+  }
+
+  async call(method: string, params: Row = {}): Promise<unknown> {
+    this.all.push(method);
+    if (method.startsWith('agent.') || method === 'core.shutdown') this.calls.push({ method, params, at: Date.now() });
+    const wait = this.delay.get(method);
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    const refusal = this.failNext.get(method);
+    if (refusal !== undefined) {
+      this.failNext.delete(method);
+      throw refusal; // the shell passes on the message, as a string
+    }
+    if (this.old && method.startsWith('agent.')) throw `Unknown method: ${method}`;
+    // A copy, as over a socket: nothing the app holds changes by itself.
+    return structuredClone((await this.answer(method, params)) ?? null);
+  }
+
+  private now(): number {
+    return (this.clock = Math.max(this.clock + 1, Date.now()));
+  }
+
+  private reply(): Message {
+    const chat = this.running();
+    if (!chat) throw new Error('No reply is running');
+    return chat.messages[chat.messages.length - 1]!;
+  }
+
+  private status(): unknown {
+    const found = this.agent !== 'not-found';
+    const help = {
+      ok: null,
+      'not-found': 'Claude Code was not found on this computer. Install it, sign in once, then check again.',
+      'too-old': 'This Claude Code is too old for chat. Update it with "claude update", then check again.',
+      error: 'Claude Code did not answer. Start it once in a terminal, then check again.',
+    }[this.agent];
+    return {
+      connected: this.connected ? 'claude-code' : null,
+      agents: [{
+        id: 'claude-code', name: 'Claude Code', found, version: found ? (this.agent === 'too-old' ? '1.0.3' : '2.1.0') : null,
+        usable: this.agent === 'ok', problem: this.agent === 'ok' ? null : this.agent, help,
+        helpUrl: this.agent === 'ok' ? null : 'https://code.claude.com/docs/en/setup', destination: 'Anthropic',
+        notice: 'What you write here goes to Anthropic, through your own Claude account. Your recordings and transcripts are not sent.',
+      }],
+    };
+  }
+
+  private find(id: unknown): Chat {
+    const chat = this.chats.find((c) => c.id === id);
+    if (!chat) throw 'This chat does not exist any more.';
+    return chat;
+  }
+
+  private send(p: Row): unknown {
+    const text = String(p.text ?? '').trim();
+    if (!text) throw 'Write a message first.';
+    if (!this.connected) throw 'No agent is connected.';
+    if (this.running()) throw 'Claude Code is still writing a reply. Wait for it or stop it first.';
+    const chat = p.chatId ? this.find(p.chatId) : this.addChat(text.slice(0, 60));
+    const user: Message = { id: `m-${++this.ids}`, role: 'user', text, at: this.now(), state: 'done', error: null };
+    const reply: Message = { id: `m-${++this.ids}`, role: 'agent', text: '', at: this.now(), state: 'streaming', error: null };
+    chat.messages.push(user, reply);
+    Object.assign(chat, { running: true, updatedAt: this.now() });
+    this.chats = [chat, ...this.chats.filter((c) => c !== chat)];
+    this.logNetwork({ at: Date.now(), host: 'Anthropic', why: 'Chat with Claude Code', sent: 'Your message' });
+    if (this.autoReply !== null) {
+      const words = this.autoReply.split(/(?<= )/);
+      const timer = setInterval(() => {
+        if (reply.state !== 'streaming') return clearInterval(timer);
+        const next = words.shift();
+        if (next === undefined) this.end();
+        else reply.text += next;
+      }, 60);
+    }
+    return { chatId: chat.id, messageId: user.id, replyId: reply.id };
+  }
+
+  private logNetwork(entry: Row): void {
+    const log = JSON.parse(String(this.settings['network-log'] ?? '[]')) as Row[];
+    this.settings['network-log'] = JSON.stringify([entry, ...log]);
+  }
+
+  private table(p: Row): Map<string, Row> {
+    const name = String(p.store);
+    if (!this.tables.has(name)) this.tables.set(name, new Map());
+    return this.tables.get(name)!;
+  }
+
+  private answer(method: string, p: Row): unknown {
+    switch (method) {
+      case 'core.hello':
+        return { name: 'local-transcript-core' };
+      case 'core.shutdown':
+        if (this.busy || this.recording) throw 'The core is busy (transcribing or downloading); try again when it is idle.';
+        if (this.newerCore) this.old = false;
+        return null;
+
+      case 'agent.status':
+        return this.status();
+      case 'agent.connect':
+        if (this.agent !== 'ok') throw 'Claude Code cannot be used yet.';
+        this.connected = true;
+        return this.status();
+      case 'agent.disconnect':
+        if (this.running()) this.end('stopped');
+        this.connected = false;
+        return this.status();
+      case 'agent.chats':
+        return this.chats.map(({ messages: _, ...chat }) => chat);
+      case 'agent.chat':
+        return this.find(p.chatId);
+      case 'agent.send':
+        return this.send(p);
+      case 'agent.stop': {
+        const stopped = this.find(p.chatId).running;
+        if (stopped) this.end('stopped');
+        return { stopped };
+      }
+      case 'agent.delete':
+        this.find(p.chatId);
+        this.chats = this.chats.filter((c) => c.id !== p.chatId);
+        return { deleted: true, agentCopyDeleted: this.deleteNote === null, note: this.deleteNote };
+
+      case 'settings.get':
+        return p.key === undefined ? this.settings : this.settings[String(p.key)];
+      case 'settings.set':
+        this.settings[String(p.key)] = p.value;
+        return null;
+      case 'db.get':
+        return this.table(p).get(String(p.key));
+      case 'db.getAll':
+        return [...this.table(p).values()];
+      case 'db.getByIndex':
+        return [...this.table(p).values()].filter((r) => r.meetingId === p.key);
+      case 'db.put':
+      case 'db.putIfUnchanged': {
+        const row = (p.value ?? p.record) as Row;
+        this.table(p).set(String(row.id ?? row.key), row);
+        return true;
+      }
+      case 'db.patch': {
+        const row = { ...this.table(p).get(String(p.key ?? p.id)), ...((p.patch ?? p.value) as Row) };
+        this.table(p).set(String(p.key ?? p.id), row);
+        return row;
+      }
+
+      case 'recording.devices':
+        return { host: 'Fake', inputs: [{ id: 'mic', name: 'USB Mic', isDefault: true }], outputs: [], systemAudio: true };
+      case 'recording.start':
+        this.recording = { id: String(p.meetingId), startedAt: Date.now() };
+        this.recorded.add(this.recording.id);
+        return { mimeType: 'audio/ogg;codecs=opus', inputs: ['USB Mic'] };
+      case 'recording.status':
+        return {
+          state: 'recording', elapsedMs: Date.now() - (this.recording?.startedAt ?? Date.now()), chunks: 1, unsavedChunks: 0,
+          levels: [-24], mirrorOk: true,
+        };
+      case 'recording.stop': {
+        const durationMs = Date.now() - (this.recording?.startedAt ?? Date.now());
+        this.recording = null;
+        return { mimeType: 'audio/ogg;codecs=opus', durationMs, chunkCount: 1, unsavedChunks: 0, mirrorOk: true, diagnostics: { inputs: [], events: [] } };
+      }
+      case 'recordings.list':
+        return this.recorded.has(String(p.meetingId)) ? [{ track: '', chunks: ['000000.ogg'] }] : [];
+      case 'mirror.dir':
+        return { path: '/tmp/Local Transcribe' };
+      default:
+        return null;
+    }
+  }
+}

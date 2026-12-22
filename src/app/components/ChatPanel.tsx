@@ -1,0 +1,380 @@
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { AgentInfo, ChatMessage } from '../../platform/agent';
+import { isDesktopApp, openExternalUrl } from '../../platform/desktop';
+import { agentChat, type ChatState } from '../agent-chat';
+import { useApp } from '../store.tsx';
+import { ConfirmButton } from './ConfirmButton.tsx';
+
+/** Chat with the user's own agent. All work is in `agent-chat.ts`; this only draws it. */
+export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const s = useSyncExternalStore(agentChat.subscribe, agentChat.get);
+  const [listOpen, setListOpen] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+
+  const agent = s.phase === 'ready' ? (s.status?.agents.find((a) => a.id === s.status?.connected) ?? null) : null;
+  const list = agent !== null && listOpen;
+  const usable = s.status?.agents.map((a) => a.usable).join();
+  const view = [s.phase, s.restart, usable, list ? `list-${s.chats.length}` : (agent && (s.chatId ?? 'new'))].join(' ');
+
+  // Into the panel when it opens, and on when the focused control is gone.
+  // Never taken from another part of the app.
+  useEffect(() => {
+    const at = document.activeElement;
+    if (at === document.body || at === panel.current) {
+      (panel.current?.querySelector<HTMLElement>('[data-autofocus]') ?? panel.current)?.focus();
+    }
+  }, [view]);
+  useEffect(() => {
+    panel.current?.focus();
+    panel.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+  }, []);
+
+  return (
+    <section
+      ref={panel}
+      id="agent-chat"
+      className="card chat"
+      aria-label="Chat"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        // The recording and player keys (P, M, Space) are not for the chat.
+        if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+        if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) onClose();
+      }}
+    >
+      <div className="card-title">
+        <strong className="grow">chat{agent ? ` · ${agent.name}` : ''}</strong>
+        <button type="button" className="btn btn-sm" aria-label="Close chat" title="Close (Esc)" onClick={onClose}>
+          ×
+        </button>
+      </div>
+      {agent ? (
+        <>
+          <div className="chat-tools">
+            <strong className="chat-name" title={titleOf(s)}>{list ? 'Your chats' : titleOf(s)}</strong>
+            <button type="button" className="btn btn-sm" aria-expanded={list} onClick={() => setListOpen(!list)}>
+              Chats ({s.chats.length})
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setListOpen(false);
+                agentChat.newChat();
+                panel.current?.querySelector('textarea')?.focus();
+              }}
+            >
+              New chat
+            </button>
+          </div>
+          {list ? <ChatList s={s} onOpen={() => setListOpen(false)} /> : <Conversation s={s} agent={agent} />}
+        </>
+      ) : (
+        <div className="chat-body">
+          <Setup s={s} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function titleOf(s: ChatState): string {
+  return s.chats.find((c) => c.id === s.chatId)?.title || (s.chatId ? 'Chat' : 'New chat');
+}
+
+/** Before there is a connected agent: what is missing, and what to do. */
+function Setup({ s }: { s: ChatState }): React.JSX.Element {
+  const { recordingState, txStage } = useApp();
+  if (s.phase === 'no-core') {
+    return isDesktopApp() ? (
+      <p className="warn">Chat needs the app's background part, and it did not start. Close the app and open it again.</p>
+    ) : (
+      <p className="warn">Chat needs the desktop app. It talks to an agent installed on your computer, and a browser cannot reach it.</p>
+    );
+  }
+  if (s.phase === 'old-core') {
+    if (s.restart === 'still-old') {
+      return <p className="warn">The background part is still too old for chat. Update the app, then open Chat again.</p>;
+    }
+    const busy = !['IDLE', 'COMPLETED'].includes(recordingState) || Object.keys(txStage).length > 0;
+    const working = s.restart === 'working';
+    return (
+      <>
+        <h3>Restart needed</h3>
+        <p>
+          The part of the app that works in the background is from an older version and does not know chat yet. A restart
+          takes a few seconds. Your recordings and transcripts stay as they are.
+        </p>
+        {s.restart === 'busy' && (
+          <p className="warn" role="status">
+            It is busy now. Finish the recording, transcription or download first, then try again.
+          </p>
+        )}
+        {s.error && <p className="error" role="alert">{s.error}</p>}
+        <div className="btn-row">
+          <button type="button" className="btn btn-primary" data-autofocus onClick={() => void agentChat.restartCore(busy)}>
+            {working ? 'Restarting…' : 'Restart background part'}
+          </button>
+        </div>
+      </>
+    );
+  }
+  if (s.phase === 'error') {
+    return (
+      <>
+        <p className="error" role="alert">{s.error}</p>
+        <div className="btn-row"><CheckAgain s={s} /></div>
+      </>
+    );
+  }
+  if (s.phase !== 'ready') {
+    return (
+      <p className="chat-status" role="status">
+        <span className="spinner" aria-hidden="true" /> Looking for your agent…
+      </p>
+    );
+  }
+  return (
+    <>
+      <h3>Chat with your own agent</h3>
+      <p className="muted">Uses the agent you already have on this computer, with your own account.</p>
+      {s.status?.agents.map((a) => (
+        <div key={a.id} className="chat-agent">
+          <strong>
+            {a.usable ? '[x]' : '[!]'} {a.name}
+          </strong>
+          {a.version && <span className="muted small"> {a.version}</span>}
+          <div role="status">
+            {a.usable ? <p>{a.notice}</p> : <p>{a.help ?? 'It cannot be used for chat.'}</p>}
+          </div>
+          <div className="btn-row">
+            {a.usable ? (
+              <button type="button" className="btn btn-primary" data-autofocus onClick={() => void agentChat.connect(a.id)}>
+                {s.connecting ? 'Connecting…' : `Connect ${a.name}`}
+              </button>
+            ) : (
+              <AgentHelp s={s} agent={a} />
+            )}
+          </div>
+        </div>
+      ))}
+      {s.error && <p className="error" role="alert">{s.error}</p>}
+    </>
+  );
+}
+
+function AgentHelp({ s, agent }: { s: ChatState; agent: AgentInfo }): React.JSX.Element {
+  const { helpUrl } = agent;
+  return (
+    <>
+      <CheckAgain s={s} />
+      {helpUrl && (
+        <button type="button" className="btn" onClick={() => void openExternalUrl(helpUrl)}>
+          How to install ↗
+        </button>
+      )}
+    </>
+  );
+}
+
+function CheckAgain({ s }: { s: ChatState }): React.JSX.Element {
+  return (
+    <button type="button" className="btn btn-primary" data-autofocus onClick={() => !s.checking && void agentChat.refresh()}>
+      {s.checking ? 'Checking…' : 'Check again'}
+    </button>
+  );
+}
+
+function ChatList({ s, onOpen }: { s: ChatState; onOpen: () => void }): React.JSX.Element {
+  return (
+    <div className="chat-body">
+      {s.note && <p className="warn" role="status">{s.note}</p>}
+      {s.error && <p className="error" role="alert">{s.error}</p>}
+      {s.chats.length === 0 && <p className="muted">No chats yet.</p>}
+      <ul className="chat-list">
+        {s.chats.map((c, i) => (
+          <li key={c.id}>
+            <button
+              type="button"
+              className="chat-open"
+              aria-current={c.id === s.chatId || undefined}
+              data-autofocus={i === 0 || undefined}
+              onClick={() => {
+                onOpen();
+                void agentChat.openChat(c.id);
+              }}
+            >
+              <strong>{c.title || 'Chat'}</strong>
+              <span className="muted small">
+                {c.id === s.running ? '[~] writing…' : new Date(c.updatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+              </span>
+            </button>
+            <ConfirmButton
+              className="btn btn-sm btn-danger"
+              prompt="Delete this chat for good?"
+              confirmLabel="Delete chat"
+              onConfirm={() => void agentChat.remove(c.id)}
+            >
+              Delete<span className="sr-only"> {c.title}</span>
+            </ConfirmButton>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.JSX.Element {
+  const log = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const atEnd = useRef(true);
+  const messages = s.chat?.messages ?? [];
+  const last = messages[messages.length - 1];
+  const writing = s.running !== null && s.running === s.chatId;
+
+  // Follow the reply, unless the user scrolled up to read.
+  useEffect(() => {
+    atEnd.current = true;
+  }, [s.chatId]);
+  useEffect(() => {
+    if (atEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [s.chat, writing]);
+
+  // A growing reply read aloud word by word is noise: say that it started,
+  // then read it once when it is complete.
+  const [said, setSaid] = useState('');
+  const wasWriting = useRef<string | null>(null);
+  useEffect(() => {
+    if (writing) setSaid(`${agent.name} is writing.`);
+    else if (wasWriting.current && wasWriting.current === s.chatId && last?.role === 'agent') {
+      setSaid(last.state === 'done' ? `${agent.name}: ${last.text}` : `${stateText(last)} ${last.text}`);
+    } else setSaid('');
+    wasWriting.current = writing ? s.chatId : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [writing, s.chatId]);
+
+  const send = (): void => {
+    if (!s.draft.trim() || s.running || s.sending) return;
+    atEnd.current = true;
+    field.current?.focus();
+    void agentChat.send();
+  };
+
+  return (
+    <>
+      <div
+        ref={log}
+        className="chat-body"
+        role="log"
+        aria-label="Messages"
+        aria-live="off"
+        tabIndex={0}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {s.note && <p className="warn" role="status">{s.note}</p>}
+        {s.chatId && !s.chat && !s.error && (
+          <p className="chat-status"><span className="spinner" aria-hidden="true" /> Loading the chat…</p>
+        )}
+        {messages.length === 0 && (!s.chatId || s.chat) && (
+          <>
+            <h3>Write to {agent.name}</h3>
+            <p>{agent.notice}</p>
+          </>
+        )}
+        {messages.map((m) => (
+          <Message key={m.id} role={m.role} text={m.text} state={m.state} error={m.error} name={agent.name} />
+        ))}
+      </div>
+      <p className="sr-only" role="status">{said}</p>
+      <div className="chat-foot">
+        {s.error && (
+          <div className="chat-status" role="alert">
+            <span className="error grow">{s.error}</span>
+            <button type="button" className="btn btn-sm" onClick={() => !s.checking && void agentChat.refresh()}>
+              {s.checking ? 'Checking…' : 'Check again'}
+            </button>
+          </div>
+        )}
+        {writing && (
+          <div className="chat-status">
+            <span className="spinner" aria-hidden="true" />
+            <span className="grow">{agent.name} is writing…</span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                field.current?.focus();
+                void agentChat.stop();
+              }}
+            >
+              {s.stopping ? 'Stopping…' : '■ Stop'}
+            </button>
+          </div>
+        )}
+        {s.running && !writing && (
+          <div className="chat-status">
+            <span className="grow">{agent.name} is writing in another chat. One reply at a time.</span>
+            <button type="button" className="btn btn-sm" onClick={() => void agentChat.openChat(s.running!)}>
+              Open it
+            </button>
+          </div>
+        )}
+        {agent.usable ? (
+          <>
+            <textarea
+              ref={field}
+              data-autofocus
+              aria-label="Message"
+              aria-describedby="chat-hint"
+              placeholder="Write a message"
+              dir="auto"
+              rows={3}
+              value={s.draft}
+              onChange={(e) => agentChat.setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                send();
+              }}
+            />
+            <div className="chat-send">
+              <span id="chat-hint" className="muted small">
+                {agent.destination ? `Goes to ${agent.destination}. ` : ''}Shift+Enter: new line
+              </span>
+              <button type="button" className="btn btn-primary" disabled={!s.draft.trim() || s.running !== null || s.sending} onClick={send}>
+                {s.sending ? 'Sending…' : 'Send'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="warn">{agent.help ?? `${agent.name} cannot be used for chat.`}</p>
+            <div className="btn-row"><AgentHelp s={s} agent={agent} /></div>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+function stateText(m: Pick<ChatMessage, 'state' | 'error'>): string {
+  if (m.state === 'stopped') return 'Stopped.';
+  return m.state === 'failed' ? `Failed. ${m.error ?? ''}`.trim() : '';
+}
+
+/** Plain text on purpose: a reply cannot bring links, pictures or HTML into the app. */
+const Message = memo(function Message({
+  role, text, state, error, name,
+}: Pick<ChatMessage, 'role' | 'text' | 'state' | 'error'> & { name: string }): React.JSX.Element {
+  const end = stateText({ state, error });
+  return (
+    <div className={`chat-msg is-${role}`}>
+      <strong className="small">{role === 'user' ? 'You' : name}</strong>
+      <div className="pre-wrap" dir="auto">{text || (state === 'streaming' ? '…' : '')}</div>
+      {end && <p className={`small ${state === 'failed' ? 'error' : 'muted'}`}>[!] {end}</p>}
+    </div>
+  );
+});

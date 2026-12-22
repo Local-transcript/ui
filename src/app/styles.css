@@ -67,6 +67,7 @@
   --bar-h: 36px;
   --top-h: 52px;
   --control-h: 44px;
+  --chat-w: 372px;
 
   /* form rhythm: label → control, control → hint, field group → next label */
   --field-gap: var(--space-sm);
@@ -140,6 +141,7 @@ p.warn, div.warn { margin: var(--space-md) 0; }
   background: var(--paper); border: var(--frame-line); overflow-x: auto; scrollbar-width: none;
 }
 .brand {
+  position: relative;
   display: flex; align-items: center; gap: var(--space-md); flex: none;
   background: var(--ink); color: var(--paper); border: 0; padding: 0 var(--space-xl) 0 var(--space-lg); cursor: pointer;
 }
@@ -151,6 +153,7 @@ p.warn, div.warn { margin: var(--space-md) 0; }
 }
 .navlink { cursor: pointer; }
 .navlink:hover { background: var(--pink); }
+.navlink.is-open { background: var(--pink); }
 .navlink.active { background: var(--ink); color: var(--paper); box-shadow: inset 0 -4px 0 var(--hot); }
 .topbar-fill {
   flex: 1; min-width: var(--space-2xl); border-left: var(--frame-line); opacity: .35;
@@ -1159,6 +1162,53 @@ details.tier-card[open] > summary .muted { color: var(--ink); }
   .action-head { display: none; }
 }
 
+/* ---------- chat with the user's own agent: beside the screen ---------- */
+.workspace { flex: 1; display: flex; gap: var(--space-2xl); width: 100%; max-width: 1408px; min-width: 0; margin: 0 auto; }
+.chat {
+  position: sticky; top: calc(var(--space-md) + var(--top-h) + var(--space-2xl)); flex: none;
+  display: flex; flex-direction: column; width: var(--chat-w); min-height: 0;
+  height: calc(100vh - var(--top-h) - var(--space-md) - 2 * var(--space-2xl));
+  height: calc(100dvh - var(--top-h) - var(--space-md) - 2 * var(--space-2xl));
+}
+.card.chat { padding: var(--space-lg) var(--space-xl) 0; }
+.card.chat > .card-title:first-child { flex: none; flex-wrap: nowrap; margin: calc(-1 * var(--space-lg)) calc(-1 * var(--space-xl)) 0; }
+.chat-tools {
+  flex: none; display: flex; align-items: center; gap: var(--space-xs);
+  margin: 0 calc(-1 * var(--space-xl)); padding: var(--space-sm) var(--space-md) var(--space-sm) var(--space-xl);
+  border-bottom: var(--rule-line); background: var(--panel);
+}
+.chat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-label); }
+.chat-body { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--space-xl)); padding: var(--space-lg) var(--space-xl); }
+.chat-body:focus-visible { outline-offset: -3px; }
+.chat-body > :first-child { margin-top: 0; }
+.chat-body p { overflow-wrap: anywhere; }
+.chat-agent { border-top: var(--rule-line); padding-top: var(--space-lg); }
+.chat-status { display: flex; align-items: center; gap: var(--space-sm); margin: 0; font-size: var(--fs-body-sm); overflow-wrap: anywhere; }
+.chat-msg + .chat-msg { margin-top: var(--space-lg); }
+.chat-msg { overflow-wrap: anywhere; }
+.chat-msg p { margin: var(--space-2xs) 0 0; }
+.chat-msg.is-user { background: var(--panel); border-left: 4px solid var(--ink); padding: var(--space-sm) var(--space-md); }
+.chat-foot {
+  flex: none; display: flex; flex-direction: column; gap: var(--space-sm);
+  margin: 0 calc(-1 * var(--space-xl)); padding: var(--space-md) var(--space-xl); border-top: var(--frame-line);
+}
+.chat-foot textarea { resize: none; }
+.chat-foot .warn, .chat-foot .btn-row { margin: 0; }
+.chat-send { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); }
+.chat-send .btn { flex: none; }
+.chat-send .btn:disabled { background-color: var(--paper); }
+.chat-list { list-style: none; margin: 0; padding: 0; }
+.chat-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); padding: var(--space-sm) 0; border-bottom: var(--rule-line); }
+.chat-list .btn-row { margin: 0; align-items: center; gap: var(--space-sm); }
+.chat-open {
+  flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+  background: none; border: 0; padding: var(--space-2xs) var(--space-xs); text-align: left; cursor: pointer;
+}
+.chat-open:hover { background: var(--pink); }
+.chat-open:hover .muted { color: var(--ink); }
+.chat-open[aria-current] { box-shadow: inset 4px 0 0 var(--hot); padding-left: var(--space-md); }
+.chat-open strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* ---------- utilities ---------- */
 .stack { display: flex; flex-direction: column; gap: var(--space-md); }
 .row { display: flex; align-items: center; gap: var(--space-sm); }
@@ -1216,9 +1266,38 @@ details.tier-card[open] > summary .muted { color: var(--ink); }
 /* mobile: single column, small marks */
 @media (max-width: 480px) {
   .layout { padding: var(--space-xs) var(--space-xs) var(--space-lg); }
-  .brand .dots { display: none; }
   .busy-chip, .model-chip { display: none; }
   .source-grid { grid-template-columns: 1fr; }
   .agenda-meta { grid-template-columns: 1fr 70px; }
   .tier-badge { width: 48px; font-size: 22px; }
+}
+
+/* chat open: the screen beside it goes to one column; on a narrow window the
+   chat takes its place (same width as `chatCoversScreen` in App.tsx) */
+.has-chat .notice-toast { right: auto; left: var(--space-lg); } /* not over the message field */
+@media (max-width: 1400px) {
+  .has-chat :is(.home-grid, .room, .wrap-grid, .library-grid, .settings-layout) { grid-template-columns: minmax(0, 1fr); }
+  .has-chat :is(.filters, .settings-nav) { position: static; }
+  .has-chat .settings-nav { flex-direction: row; overflow-x: auto; }
+  .has-chat .settings-link + .settings-link { border-top: 0; border-left: var(--rule-line); }
+  .has-chat .settings-link small { display: none; }
+  .has-chat .settings-link { white-space: nowrap; }
+}
+/* a long model or meeting name gets shorter before Record is pushed out */
+@media (min-width: 821px) {
+  .model-chip, .busy-chip { flex: 0 1 auto; min-width: 110px; }
+}
+@media (max-width: 980px) {
+  .has-chat { height: 100vh; height: 100dvh; min-height: 0; }
+  .has-chat :is(.container, .footer-band) { display: none; }
+  .has-chat .main { display: contents; } /* its notices still show */
+  .has-chat .notice-toast { top: calc(var(--top-h) + var(--space-2xl)); right: var(--space-sm); bottom: auto; left: var(--space-sm); }
+  .has-chat .topbar { flex: none; }
+  .has-chat .workspace { min-height: 0; }
+  .chat { position: static; width: 100%; height: auto; }
+}
+@media (max-width: 480px) {
+  /* room for Home, Library, Settings and Chat: the wordmark becomes its dots */
+  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .navlink { padding: 0 var(--space-sm); }
 }
