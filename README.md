@@ -39,6 +39,9 @@ audio.
 - **Action items → GitLab issues / calendar events** — after an LLM summary, pick action
   items and turn each into a GitLab issue or a company-calendar event (editable drafts,
   nothing is sent until you approve).
+- **Chat with your own agent** — open Chat in the navigation to write to the Claude Code you
+  already have on this computer, with your own account, also while you record. The chats are
+  kept on this computer until you delete them.
 - **Full-text search**, TXT/Markdown/JSON + audio export, per-meeting delete that
   removes every trace (OPFS chunks + IndexedDB).
 - **Built for long meetings** — collapsible sections with a jump bar, a transcript that
@@ -187,6 +190,7 @@ all run on this computer. It goes online **only when you click something**:
 | Company calendar | You open Calendar, test, detect or approve an event (invitees you typed get the server's invitation e-mail) | Your calendar server |
 | Transcription server (Open WebUI) | You turned it on in Settings → Models and click Transcribe / Test connection (or Transcribe after recording is on): the recording's speech goes there as 16 kHz WAV pieces | The server you configured |
 | LLM summary | You click Summarize (Ollama stays local; API/Open WebUI/OpenCode/Claude Code send the transcript to that provider) | The endpoint you configured |
+| Chat | You click Connect in Chat and send a message: what you write goes out, and the agent sends the earlier messages of that chat along. Recordings and transcripts are not added; text you paste is. Opening Chat only looks for the agent on this computer | Anthropic, through your own Claude Code and its account |
 
 Settings → Storage & privacy → **Network activity** lists every connection the
 app made in the last 30 days (where, why, what was sent). Speaker detection
