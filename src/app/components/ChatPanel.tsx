@@ -342,7 +342,8 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
             />
             <div className="chat-send">
               <span id="chat-hint" className="muted small">
-                {agent.destination ? `Goes to ${agent.destination}. ` : ''}Shift+Enter: new line
+                {/* Without "(via Claude Code)": the name is in the title. */}
+                {agent.destination ? `Goes to ${agent.destination.replace(/ \(.*\)$/, '')}. ` : ''}Shift+Enter: new line
               </span>
               <button type="button" className="btn btn-primary" disabled={!s.draft.trim() || s.running !== null || s.sending} onClick={send}>
                 {s.sending ? 'Sending…' : 'Send'}

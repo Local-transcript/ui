@@ -1,5 +1,5 @@
 /**
- * A simulated local-transcript-core for the chat (`agent.*`, contract v1),
+ * A simulated local-transcript-core for the chat (`agent.*`, with the texts of the real one),
  * with just enough storage and recording for the app to run on it. No agent,
  * no account, no network. Used by `e2e/agent-chat.spec.ts` through the shell
  * bridge and by `src/app/agent-chat.test.ts` directly. The app only sees
@@ -18,6 +18,8 @@ export class FakeCore {
   newerCore = true;
   /** Transcribing, recording or downloading. */
   busy = false;
+  /** Transcribe while recording; the text is ready, and saved, the moment the recording stops. */
+  live = false;
   /** Refuse the next call of a method with this message. */
   failNext = new Map<string, string>();
   /** Milliseconds before a method answers. */
@@ -31,7 +33,7 @@ export class FakeCore {
   /** Every method, also the ones that are not about chat. */
   all: string[] = [];
   private tables = new Map<string, Map<string, Row>>();
-  private settings: Row = { 'migrate.filesImportedAt': 1, 'migrate.webviewImportedAt': 1 };
+  settings: Row = { 'migrate.filesImportedAt': 1, 'migrate.webviewImportedAt': 1 };
   private recording: { id: string; startedAt: number } | null = null;
   private recorded = new Set<string>();
   private ids = 0;
@@ -96,39 +98,39 @@ export class FakeCore {
     const found = this.agent !== 'not-found';
     const help = {
       ok: null,
-      'not-found': 'Claude Code was not found on this computer. Install it, sign in once, then check again.',
-      'too-old': 'This Claude Code is too old for chat. Update it with "claude update", then check again.',
-      error: 'Claude Code did not answer. Start it once in a terminal, then check again.',
+      'not-found': 'Claude Code was not found on this computer. Install it, sign in, then try again.',
+      'too-old': 'This version of Claude Code cannot be restricted to chat only. Update Claude Code, then try again.',
+      error: 'Claude Code was found but did not answer a version check. Reinstall or update it.',
     }[this.agent];
     return {
       connected: this.connected ? 'claude-code' : null,
       agents: [{
         id: 'claude-code', name: 'Claude Code', found, version: found ? (this.agent === 'too-old' ? '1.0.3' : '2.1.0') : null,
         usable: this.agent === 'ok', problem: this.agent === 'ok' ? null : this.agent, help,
-        helpUrl: this.agent === 'ok' ? null : 'https://code.claude.com/docs/en/setup', destination: 'Anthropic',
-        notice: 'What you write here goes to Anthropic, through your own Claude account. Your recordings and transcripts are not sent.',
+        helpUrl: 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
+        notice: 'Messages go to Anthropic through your own Claude account. Your meetings are not shared.',
       }],
     };
   }
 
   private find(id: unknown): Chat {
     const chat = this.chats.find((c) => c.id === id);
-    if (!chat) throw 'This chat does not exist any more.';
+    if (!chat) throw `No chat with id ${String(id)}`;
     return chat;
   }
 
   private send(p: Row): unknown {
     const text = String(p.text ?? '').trim();
     if (!text) throw 'Write a message first.';
-    if (!this.connected) throw 'No agent is connected.';
-    if (this.running()) throw 'Claude Code is still writing a reply. Wait for it or stop it first.';
+    if (!this.connected) throw 'No agent is connected. Connect one first (agent.connect).';
+    if (this.running()) throw 'The agent is busy with another reply. Wait for it to finish, or stop it.';
     const chat = p.chatId ? this.find(p.chatId) : this.addChat(text.slice(0, 60));
     const user: Message = { id: `m-${++this.ids}`, role: 'user', text, at: this.now(), state: 'done', error: null };
     const reply: Message = { id: `m-${++this.ids}`, role: 'agent', text: '', at: this.now(), state: 'streaming', error: null };
     chat.messages.push(user, reply);
     Object.assign(chat, { running: true, updatedAt: this.now() });
     this.chats = [chat, ...this.chats.filter((c) => c !== chat)];
-    this.logNetwork({ at: Date.now(), host: 'Anthropic', why: 'Chat with Claude Code', sent: 'Your message' });
+    this.logNetwork({ at: Date.now(), host: 'api.anthropic.com (via Claude Code)', why: 'Agent chat (Claude Code)', sent: 'the message you wrote in the chat' });
     if (this.autoReply !== null) {
       const words = this.autoReply.split(/(?<= )/);
       const timer = setInterval(() => {
@@ -150,6 +152,13 @@ export class FakeCore {
     const name = String(p.store);
     if (!this.tables.has(name)) this.tables.set(name, new Map());
     return this.tables.get(name)!;
+  }
+
+  private models(): Row[] {
+    return [{
+      name: 'base', engine: 'whisper', installed: true, downloadable: true, path: '/models/base.bin', sizeBytes: 1, accuracy: 2,
+      recommended: true, detail: '',
+    }];
   }
 
   private answer(method: string, p: Row): unknown {
@@ -210,6 +219,15 @@ export class FakeCore {
         return row;
       }
 
+      case 'models.status':
+        return this.live ? {
+          available: true, backend: 'whisper-cli', binaryPath: '/lt-whisper', version: null, engines: ['whisper'], acceleration: null,
+          modelDir: '/models', installHint: null, bundled: true, recommendedModel: 'base',
+          gpu: { available: false, active: false, backend: null, devices: [], hint: null }, models: this.models(),
+        } : null;
+      case 'models.list':
+        return this.live ? this.models() : null;
+
       case 'recording.devices':
         return { host: 'Fake', inputs: [{ id: 'mic', name: 'USB Mic', isDefault: true }], outputs: [], systemAudio: true };
       case 'recording.start':
@@ -223,6 +241,10 @@ export class FakeCore {
         };
       case 'recording.stop': {
         const durationMs = Date.now() - (this.recording?.startedAt ?? Date.now());
+        if (this.live && this.recording) {
+          const meeting = this.table({ store: 'meetings' }).get(this.recording.id);
+          Object.assign(meeting ?? {}, { transcriptionStatus: 'completed', transcriptSource: { kind: 'live', model: 'base' } });
+        }
         this.recording = null;
         return { mimeType: 'audio/ogg;codecs=opus', durationMs, chunkCount: 1, unsavedChunks: 0, mirrorOk: true, diagnostics: { inputs: [], events: [] } };
       }

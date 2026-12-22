@@ -166,7 +166,7 @@ describe('a reply', () => {
     await sendText('Hello');
     expect(chat.get()).toMatchObject({
       draft: 'Hello', sending: false, running: core.running()!.id,
-      error: 'Claude Code is still writing a reply. Wait for it or stop it first.',
+      error: 'The agent is busy with another reply. Wait for it to finish, or stop it.',
     });
     core.end();
     await tick(POLL_MS);

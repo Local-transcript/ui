@@ -65,7 +65,7 @@ jobs:
 
   real-core:
     # The frontend against a real ltcd built at the rev src-tauri/Cargo.toml
-    # pins (e2e/real-core.spec.ts): import, play, transcribe (fake CLI), delete.
+    # pins (e2e/real-core*.spec.ts): import, play, transcribe (fake CLI), delete.
     name: ubuntu · chromium · real core
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -111,4 +111,4 @@ jobs:
       - name: Playwright against the real core
         env:
           LTCD: ${{ github.workspace }}/.core-bin/ltcd-x86_64-unknown-linux-gnu
-        run: npx playwright test e2e/real-core.spec.ts --project=chromium --reporter=line
+        run: npx playwright test e2e/real-core --project=chromium --reporter=line

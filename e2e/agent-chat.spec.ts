@@ -1,5 +1,6 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
+import { expectFits, log, message, nav, panel, say, shot, SIZES } from './chat-page';
 import { FakeCore } from './fake-core';
 
 /** Chat with the user's own agent, against a simulated core (no agent, no account, no network). */
@@ -8,13 +9,10 @@ test.beforeEach(() => {
   core = new FakeCore();
 });
 
-/**
- * The desktop shell's bridge. To run on the real core, give `installShell` a
- * client with the same `call(method, params)` (see `CoreClient` in real-core.spec.ts).
- */
-async function installShell(page: Page, target: Pick<FakeCore, 'call'> = core): Promise<void> {
+/** The desktop shell's bridge. The same panel on a real core: real-core-chat.spec.ts. */
+async function installShell(page: Page): Promise<void> {
   await page.exposeFunction('__core', (method: string, params: Record<string, unknown>) =>
-    target.call(method, params).then((result) => ({ result }), (error: unknown) => ({ error: String(error) })));
+    core.call(method, params).then((result) => ({ result }), (error: unknown) => ({ error: String(error) })));
   await page.addInitScript(() => {
     const w = window as unknown as {
       __core: (m: string, p: unknown) => Promise<{ result?: unknown; error?: string }>;
@@ -35,48 +33,10 @@ async function installShell(page: Page, target: Pick<FakeCore, 'call'> = core): 
   });
 }
 
-const nav = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name, exact: true });
-const panel = (page: Page) => page.getByRole('region', { name: 'Chat', exact: true });
-const message = (page: Page) => panel(page).getByRole('textbox', { name: 'Message' });
-const log = (page: Page) => panel(page).getByRole('log', { name: 'Messages' });
-
 async function openChat(page: Page, path = '/'): Promise<void> {
   await installShell(page);
   await page.goto(path);
   await nav(page, 'Chat').click();
-}
-
-async function say(page: Page, text: string): Promise<void> {
-  await message(page).fill(text);
-  await message(page).press('Enter');
-  await expect(log(page).getByText(text, { exact: true })).toBeVisible();
-}
-
-/** No sideways scrolling, and every control of the panel inside the window. */
-async function expectFits(page: Page): Promise<void> {
-  const cut = await page.evaluate(() => {
-    const width = document.documentElement.clientWidth;
-    const height = window.innerHeight;
-    const out = [...document.querySelectorAll('#agent-chat, #agent-chat button, #agent-chat textarea')]
-      .filter((el) => !el.closest('[role=log], .chat-list'))
-      .filter((el) => {
-        const r = el.getBoundingClientRect();
-        return r.left < 0 || r.right > width + 0.5 || r.bottom > height + 0.5;
-      })
-      .map((el) => el.textContent);
-    const body = document.querySelector('.chat-body')!;
-    return { out, page: document.documentElement.scrollWidth - width, body: body.scrollWidth - body.clientWidth };
-  });
-  expect(cut).toEqual({ out: [], page: 0, body: 0 });
-}
-
-const SIZES = [
-  { width: 1180, height: 800 },
-  { width: 375, height: 720 },
-];
-const SHOTS = process.env.CHAT_SHOTS;
-async function shot(page: Page, name: string): Promise<void> {
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${page.viewportSize()!.width}.png` });
 }
 
 test('nothing about the agent is called before Chat is opened', async ({ page }) => {
@@ -149,20 +109,20 @@ for (const size of SIZES) {
 
       core.agent = 'too-old';
       await panel(page).getByRole('button', { name: 'Check again' }).click();
-      await expect(panel(page)).toContainText('too old for chat');
+      await expect(panel(page)).toContainText('cannot be restricted to chat only');
       await shot(page, '03-too-old');
 
       core.agent = 'ok';
       await panel(page).getByRole('button', { name: 'Check again' }).click();
       await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeFocused();
-      await expect(panel(page)).toContainText('goes to Anthropic');
+      await expect(panel(page)).toContainText('Messages go to Anthropic');
       await expectFits(page);
       await shot(page, '04-found');
       expect(core.count('agent.connect')).toBe(0);
 
       await panel(page).getByRole('button', { name: 'Connect Claude Code' }).click();
       await expect(message(page)).toBeFocused();
-      await expect(log(page)).toContainText('goes to Anthropic');
+      await expect(log(page)).toContainText('Messages go to Anthropic');
       await expectFits(page);
       await shot(page, '05-empty');
 
@@ -198,7 +158,7 @@ for (const size of SIZES) {
       await core.call('agent.send', { text: 'Asked in another window' });
       await message(page).fill('Me too');
       await message(page).press('Enter');
-      await expect(panel(page).getByRole('alert')).toContainText('still writing a reply');
+      await expect(panel(page).getByRole('alert')).toContainText('busy with another reply');
       await expect(message(page)).toHaveValue('Me too');
       await expect(panel(page)).toContainText('is writing in another chat');
       await expectFits(page);
@@ -323,7 +283,7 @@ test('Settings lists the messages the core logged while the app was open', async
   core.end();
   await page.goto('/#/settings/storage');
   const activity = page.getByRole('region', { name: 'Network activity' });
-  await expect(activity).toContainText('Chat with Claude Code');
+  await expect(activity).toContainText('Agent chat (Claude Code)');
 });
 
 test('keyboard only: open, connect, write, stop, close', async ({ page }) => {
