@@ -32,7 +32,7 @@ import {
   systemInfo,
   type StorageUsage,
 } from '../../../platform/system';
-import { clearNetworkLog, networkLog } from '../../../platform/network-log';
+import { clearNetworkLog, networkLog, refreshNetworkLog } from '../../../platform/network-log';
 import { describeNativeRuntime } from '../../../asr/model-manager';
 import { getTestReleases, setTestReleases } from '../../../platform/updater';
 import {
@@ -422,6 +422,8 @@ export function StorageCards(): React.JSX.Element {
   };
   useEffect(reload, [storageDir]);
   const exportedAudio = useMemo(() => meetings.filter((m) => !!m.exports?.audio && !m.audioRemovedAt), [meetings]);
+  const [, setLogRead] = useState(false);
+  useEffect(() => void refreshNetworkLog().then(() => setLogRead(true)), []);
   const log = networkLog();
   const total = usage ? usage.audioBytes + usage.modelBytes + usage.textBytes : 0;
 

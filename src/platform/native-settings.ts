@@ -9,6 +9,7 @@
  * desktop shell — or when the command is missing — `loadNativeSettings`
  * resolves `null` and callers fall back to IndexedDB/localStorage.
  */
+import { coreCall, isCoreApp } from './core';
 import { invokeDesktop, isDesktopApp } from './desktop';
 
 type SettingsMap = Record<string, unknown>;
@@ -53,6 +54,11 @@ export async function setNativeSetting(key: string, value: unknown): Promise<voi
   const stored = value === undefined ? null : value;
   await invokeDesktop<void>('native_settings_set', { key, value: stored });
   settings[key] = stored;
+}
+
+/** Read one value again that the core changes by itself (its network log). */
+export async function reloadNativeSetting(key: string): Promise<void> {
+  if (cache && isCoreApp()) cache[key] = await coreCall<unknown>('settings.get', { key });
 }
 
 /** Test hook. */
