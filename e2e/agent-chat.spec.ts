@@ -338,3 +338,22 @@ test('a recording goes on during a chat and is saved', async ({ page }) => {
   expect(core.all.filter((m) => m === 'recording.stop')).toHaveLength(1);
   await expect(page.getByRole('region', { name: 'Recording playback' })).toBeVisible();
 });
+
+test('live text the core saved at Stop stays saved', async ({ page }) => {
+  page.on('dialog', (d) => void d.accept());
+  core.live = true;
+  core.settings['live-transcription'] = 'true';
+  core.settings['live-transcription-model'] = 'base';
+  await installShell(page);
+  await page.goto('/#/new');
+  await page.locator('#meeting-title').fill('Live');
+  await page.getByRole('button', { name: '● Start Recording' }).click();
+  await expect(page.getByRole('region', { name: 'Recording in progress' })).toBeVisible();
+  await expect.poll(() => core.all).toContain('live.status'); // the core transcribes
+  await page.getByRole('button', { name: '■ Stop & save' }).click();
+  await page.getByRole('button', { name: 'Yes, stop & save' }).click();
+  await expect(page).toHaveURL(/#\/meeting\//);
+  // The app adds its part after the core finished; "processing" would stay for good.
+  const [meeting] = (await core.call('db.getAll', { store: 'meetings' })) as Record<string, unknown>[];
+  expect(meeting).toMatchObject({ title: 'Live', endedAt: expect.any(Number), stopTrace: expect.anything(), transcriptionStatus: 'completed' });
+});
