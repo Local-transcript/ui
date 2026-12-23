@@ -18,6 +18,7 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
   const agent = connected ?? ((s.phase === 'ready' && s.chats.length > 0 && s.status?.agents.find(isBlocked)) || null);
   if (!agent && listOpen) setListOpen(false); // connecting again starts with the chat
   const list = agent !== null && listOpen;
+  const canLook = s.status?.actions?.includes('look') ?? false;
   const usable = s.status?.agents.map((a) => a.usable).join();
   const view = [s.phase, s.restart, usable, list ? `list-${s.chats.length}` : (agent && (s.chatId ?? 'new'))].join(' ');
 
@@ -68,12 +69,6 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
       </div>
       {agent ? (
         <>
-          {connected && s.status?.actions?.includes('look') && s.status.switches?.look === null && (
-            <div className="warn look-permission" role="group" aria-label="Allow look changes">
-              <p>{LOOK_NOTICE} The current look and names of saved looks are sent along.</p>
-              <button type="button" className="btn btn-sm" onClick={() => void agentChat.allowLookChanges()}>Allow look changes</button>
-            </div>
-          )}
           <div className="chat-tools">
             <strong className="chat-name" title={titleOf(s)}>{list ? 'Your chats' : titleOf(s)}</strong>
             <button type="button" className="btn btn-sm" aria-expanded={list} onClick={() => setListOpen(!list)}>
@@ -93,7 +88,7 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
               </button>
             )}
           </div>
-          {list ? <ChatList s={s} onOpen={() => setListOpen(false)} /> : <Conversation s={s} agent={agent} />}
+          {list ? <ChatList s={s} onOpen={() => setListOpen(false)} /> : <Conversation s={s} agent={agent} askLook={connected !== null && canLook && s.status?.switches?.look === null} />}
         </>
       ) : (
         <div className="chat-body">
@@ -251,7 +246,7 @@ function ChatList({ s, onOpen }: { s: ChatState; onOpen: () => void }): React.JS
   );
 }
 
-function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.JSX.Element {
+function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; askLook: boolean }): React.JSX.Element {
   const log = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const atEnd = useRef(true);
@@ -266,7 +261,8 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
     atEnd.current = true;
   }, [s.chatId]);
   useEffect(() => {
-    if (atEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight;
+    // A new chat starts with the notice: read it from the top.
+    if (messages.length && atEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [s.chat, writing]);
 
   // A growing reply read aloud word by word is noise: say that it started,
@@ -311,8 +307,24 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
         {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
           <>
             <h3>Write to {agent.name}</h3>
-            <p>{agent.notice}{s.status?.actions?.includes('look') ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
+            <p>{agent.notice}{s.status?.actions?.includes('look') && !askLook ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
           </>
+        )}
+        {/* In the part that scrolls, or it would push "Send" out of a low window; first, so that it never hides a new reply. */}
+        {askLook && (
+          <div className="warn look-permission" role="group" aria-label="Allow look changes">
+            <p>{LOOK_NOTICE} The current look and names of saved looks are sent along.</p>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                field.current?.focus();
+                void agentChat.allowLookChanges();
+              }}
+            >
+              Allow look changes
+            </button>
+          </div>
         )}
         {messages.map((m) => (
           <Message key={m.id} role={m.role} text={m.text} state={m.state} error={m.error} actions={m.actions} name={agent.name} />

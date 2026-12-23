@@ -388,6 +388,7 @@ test('the core stops during a send: not sent again, said so, and the chat works 
   await openConnected(page);
   await say(page, 'hello');
   await expect(log(page)).toContainText(REPLY);
+  await expect(stop(page)).toHaveCount(0); // the text is there a moment before the reply has ended
   core.freeze();
   await message(page).fill('once only');
   await message(page).press('Enter');

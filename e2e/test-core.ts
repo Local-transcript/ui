@@ -3,7 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 /**
  * A REAL local-transcript-core (`LTCD=<path to ltcd>`) for the browser tests,
@@ -16,6 +16,8 @@ class CoreClient {
   private closed = false;
   private buf: Buffer = Buffer.alloc(0);
   private next = 1;
+  /** What the core sent by itself, after `events.subscribe`. */
+  readonly events: unknown[] = [];
   private waiting = new Map<number, (f: { header: Record<string, unknown>; binary?: Buffer }) => void>();
   constructor(private sock: Socket) {
     sock.on('data', (d: Buffer) => {
@@ -46,6 +48,7 @@ class CoreClient {
       if (this.buf.length < nl + 1 + len) return;
       const binary = len ? Buffer.from(this.buf.subarray(nl + 1, nl + 1 + len)) : undefined;
       this.buf = this.buf.subarray(nl + 1 + len);
+      if (header.method === 'event') this.events.push(header.params);
       const cb = this.waiting.get(header.id as number);
       if (cb) {
         this.waiting.delete(header.id as number);
@@ -67,6 +70,9 @@ class CoreClient {
       if (binary) this.sock.write(binary);
     });
   }
+  get ended(): boolean {
+    return this.closed;
+  }
   close() {
     this.sock.destroy();
   }
@@ -77,6 +83,7 @@ export class TestCore {
   private starting: Promise<CoreClient> | undefined;
   private processes: ChildProcess[] = [];
   private removed = false;
+  private listener: CoreClient | undefined;
   /** Started when no core answers, like the desktop shell does. */
   ltcd = LTCD!;
   /** The core's `HOME`: it looks for Claude Code's settings files there. */
@@ -169,6 +176,19 @@ export class TestCore {
     }
   }
 
+  /** The core's events since the last time, on a connection of their own, reopened after a restart, as in `src-tauri/src/core.rs`. */
+  async takeEvents(): Promise<unknown[]> {
+    const again = this.listener?.ended ?? false;
+    if (!this.listener || again) {
+      const client = await CoreClient.open(join(this.root, 'core.sock')).catch(() => undefined);
+      if (!client) return [];
+      await client.call('events.subscribe', { types: ['look.changed', 'agent.action'] });
+      this.listener = client;
+      if (again) client.events.push({ type: 'look.changed' });
+    }
+    return this.listener.events.splice(0);
+  }
+
   /** End the core; the next call starts it again on the same data. */
   async stop(): Promise<void> {
     await this.client?.call('core.shutdown', { whenIdle: false }).catch(() => undefined);
@@ -192,6 +212,7 @@ export class TestCore {
 
   async remove(): Promise<void> {
     this.removed = true;
+    this.listener?.close();
     await this.starting?.catch(() => undefined);
     await this.stop();
     await rm(this.root, { recursive: true, force: true });
@@ -216,6 +237,14 @@ export class TestCore {
     const file = join(this.root, 'claude');
     const script = resolve('e2e/fake-agent.mjs');
     await writeFile(`${file}.new`, `#!/bin/sh\n${omarchy ? '# stands for: exec omarchy-agent-account-exec claude\n' : ''}FAKE_AGENT_OLD=${old ? 1 : 0} FAKE_AGENT_LOG='${this.root}/agent.log' exec '${process.execPath}' '${script}' "$@"\n`);
+    await chmod(`${file}.new`, 0o755);
+    await rename(`${file}.new`, file);
+  }
+
+  /** The core's own fake agent, beside `ltcd`: only it can ask for look changes (`act:<mode>` in the message). */
+  async installLookAgent(): Promise<void> {
+    const file = join(this.root, 'claude');
+    await writeFile(`${file}.new`, `#!/bin/sh\nexec '${join(dirname(LTCD!), 'fake_agent')}' "$@"\n`);
     await chmod(`${file}.new`, 0o755);
     await rename(`${file}.new`, file);
   }
@@ -247,10 +276,12 @@ export async function installShell(page: Page, core: TestCore, coreLater = false
       return { error: (err as Error).message };
     }
   });
+  await page.exposeFunction('__pollCoreEvents', () => core.takeEvents().catch(() => []));
   await page.addInitScript(({ storageDir, coreLater }) => {
     type Reply = { result: unknown; binary: string | null; error?: string };
     const w = window as unknown as {
       __core: (m: string, p: unknown, b: string | null) => Promise<Reply>;
+      __pollCoreEvents: () => Promise<unknown[]>;
       __TAURI_INTERNALS__: unknown;
     };
     const b64 = (u: Uint8Array) => {
@@ -279,6 +310,8 @@ export async function installShell(page: Page, core: TestCore, coreLater = false
           return r.binary !== null ? bytes(r.binary) : new TextEncoder().encode(JSON.stringify(r.result)).buffer;
         }
         if (cmd === 'core_call' || cmd === 'core_call_raw') throw new Error(`unknown command ${cmd}`);
+        if (cmd === 'core_events_start') return null;
+        if (cmd === 'core_events_poll') return coreOn ? w.__pollCoreEvents() : [];
         if (cmd === 'native_storage_dir') return storageDir;
         if (cmd === 'native_save_file' || cmd === 'native_storage_file_size') return null;
         if (cmd === 'native_system_audio_status') return { available: false };
