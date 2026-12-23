@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import type { AgentInfo, ChatMessage } from '../../platform/agent';
+import { isBlocked, type AgentInfo, type ChatMessage } from '../../platform/agent';
 import { isDesktopApp, openExternalUrl } from '../../platform/desktop';
 import { agentChat, type ChatState } from '../agent-chat';
 import { useApp } from '../store.tsx';
@@ -11,7 +11,10 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
   const [listOpen, setListOpen] = useState(false);
   const panel = useRef<HTMLElement>(null);
 
-  const agent = s.phase === 'ready' ? (s.status?.agents.find((a) => a.id === s.status?.connected) ?? null) : null;
+  const connected = (s.phase === 'ready' && s.status?.agents.find((a) => a.id === s.status?.connected)) || null;
+  // Not connected and blocked: there may be chats to read and to delete.
+  const agent = connected ?? ((s.phase === 'ready' && s.chats.length > 0 && s.status?.agents.find(isBlocked)) || null);
+  if (!agent && listOpen) setListOpen(false); // connecting again starts with the chat
   const list = agent !== null && listOpen;
   const usable = s.status?.agents.map((a) => a.usable).join();
   const view = [s.phase, s.restart, usable, list ? `list-${s.chats.length}` : (agent && (s.chatId ?? 'new'))].join(' ');
@@ -44,6 +47,11 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
     >
       <div className="card-title">
         <strong className="grow">chat{agent ? ` · ${agent.name}` : ''}</strong>
+        {connected && (
+          <button type="button" className="btn btn-sm" title="Stops a running reply. Your chats stay." onClick={() => void agentChat.disconnect()}>
+            {s.disconnecting ? 'Disconnecting…' : 'Disconnect'}
+          </button>
+        )}
         <button type="button" className="btn btn-sm" aria-label="Close chat" title="Close (Esc)" onClick={onClose}>
           ×
         </button>
@@ -55,17 +63,19 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
             <button type="button" className="btn btn-sm" aria-expanded={list} onClick={() => setListOpen(!list)}>
               Chats ({s.chats.length})
             </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                setListOpen(false);
-                agentChat.newChat();
-                panel.current?.querySelector('textarea')?.focus();
-              }}
-            >
-              New chat
-            </button>
+            {agent.usable && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  setListOpen(false);
+                  agentChat.newChat();
+                  panel.current?.querySelector('textarea')?.focus();
+                }}
+              >
+                New chat
+              </button>
+            )}
           </div>
           {list ? <ChatList s={s} onOpen={() => setListOpen(false)} /> : <Conversation s={s} agent={agent} />}
         </>
@@ -137,6 +147,7 @@ function Setup({ s }: { s: ChatState }): React.JSX.Element {
   return (
     <>
       <h3>Chat with your own agent</h3>
+      {s.note && <p className="warn" role="status">{s.note}</p>}
       <p className="muted">Uses the agent you already have on this computer, with your own account.</p>
       {s.status?.agents.map((a) => (
         <div key={a.id} className="chat-agent">
@@ -170,7 +181,7 @@ function AgentHelp({ s, agent }: { s: ChatState; agent: AgentInfo }): React.JSX.
       <CheckAgain s={s} />
       {helpUrl && (
         <button type="button" className="btn" onClick={() => void openExternalUrl(helpUrl)}>
-          How to install ↗
+          {isBlocked(agent) ? 'More about this ↗' : 'How to install ↗'}
         </button>
       )}
     </>
@@ -206,7 +217,7 @@ function ChatList({ s, onOpen }: { s: ChatState; onOpen: () => void }): React.JS
             >
               <strong>{c.title || 'Chat'}</strong>
               <span className="muted small">
-                {c.id === s.running ? '[~] writing…' : new Date(c.updatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                {c.id === s.running && !s.lost ? '[~] writing…' : new Date(c.updatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
               </span>
             </button>
             <ConfirmButton
@@ -230,7 +241,9 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
   const atEnd = useRef(true);
   const messages = s.chat?.messages ?? [];
   const last = messages[messages.length - 1];
-  const writing = s.running !== null && s.running === s.chatId;
+  // Not while the core cannot be reached: the error says so.
+  const running = s.lost ? null : s.running;
+  const writing = running !== null && running === s.chatId;
 
   // Follow the reply, unless the user scrolled up to read.
   useEffect(() => {
@@ -246,7 +259,7 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
   const wasWriting = useRef<string | null>(null);
   useEffect(() => {
     if (writing) setSaid(`${agent.name} is writing.`);
-    else if (wasWriting.current && wasWriting.current === s.chatId && last?.role === 'agent') {
+    else if (wasWriting.current && wasWriting.current === s.chatId && last?.role === 'agent' && last.state !== 'streaming') {
       setSaid(last.state === 'done' ? `${agent.name}: ${last.text}` : `${stateText(last)} ${last.text}`);
     } else setSaid('');
     wasWriting.current = writing ? s.chatId : null;
@@ -254,7 +267,7 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
   }, [writing, s.chatId]);
 
   const send = (): void => {
-    if (!s.draft.trim() || s.running || s.sending) return;
+    if (!agent.usable || !s.draft.trim() || s.running || s.sending || s.disconnecting) return;
     atEnd.current = true;
     field.current?.focus();
     void agentChat.send();
@@ -278,7 +291,8 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
         {s.chatId && !s.chat && !s.error && (
           <p className="chat-status"><span className="spinner" aria-hidden="true" /> Loading the chat…</p>
         )}
-        {messages.length === 0 && (!s.chatId || s.chat) && (
+        {messages.length === 0 && (!s.chatId || s.chat) && !agent.usable && <p className="muted">No messages yet.</p>}
+        {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
           <>
             <h3>Write to {agent.name}</h3>
             <p>{agent.notice}</p>
@@ -293,9 +307,12 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
         {s.error && (
           <div className="chat-status" role="alert">
             <span className="error grow">{s.error}</span>
-            <button type="button" className="btn btn-sm" onClick={() => !s.checking && void agentChat.refresh()}>
-              {s.checking ? 'Checking…' : 'Check again'}
-            </button>
+            {/* An agent that cannot be used brings its own, below. */}
+            {agent.usable && (
+              <button type="button" className="btn btn-sm" onClick={() => !s.checking && void agentChat.refresh()}>
+                {s.checking ? 'Checking…' : 'Check again'}
+              </button>
+            )}
           </div>
         )}
         {writing && (
@@ -314,47 +331,50 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
             </button>
           </div>
         )}
-        {s.running && !writing && (
+        {running && !writing && (
           <div className="chat-status">
             <span className="grow">{agent.name} is writing in another chat. One reply at a time.</span>
-            <button type="button" className="btn btn-sm" onClick={() => void agentChat.openChat(s.running!)}>
+            <button type="button" className="btn btn-sm" onClick={() => void agentChat.openChat(running)}>
               Open it
             </button>
           </div>
         )}
-        {agent.usable ? (
+        {!agent.usable && (
           <>
-            <textarea
-              ref={field}
-              data-autofocus
-              aria-label="Message"
-              aria-describedby="chat-hint"
-              placeholder="Write a message"
-              dir="auto"
-              rows={3}
-              value={s.draft}
-              onChange={(e) => agentChat.setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
-                e.preventDefault();
-                send();
-              }}
-            />
-            <div className="chat-send">
-              <span id="chat-hint" className="muted small">
-                {/* Without "(via Claude Code)": the name is in the title. */}
-                {agent.destination ? `Goes to ${agent.destination.replace(/ \(.*\)$/, '')}. ` : ''}Shift+Enter: new line
-              </span>
-              <button type="button" className="btn btn-primary" disabled={!s.draft.trim() || s.running !== null || s.sending} onClick={send}>
-                {s.sending ? 'Sending…' : 'Send'}
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="warn">{agent.help ?? `${agent.name} cannot be used for chat.`}</p>
+            <p className="warn" role="alert">{agent.help ?? `${agent.name} cannot be used for chat.`}</p>
             <div className="btn-row"><AgentHelp s={s} agent={agent} /></div>
           </>
+        )}
+        {/* What was written stays, also when it cannot be sent. */}
+        {(agent.usable || s.draft) && (
+          <textarea
+            ref={field}
+            data-autofocus={agent.usable || undefined}
+            aria-label="Message"
+            aria-describedby={agent.usable ? 'chat-hint' : undefined}
+            readOnly={!agent.usable}
+            placeholder="Write a message"
+            dir="auto"
+            rows={3}
+            value={s.draft}
+            onChange={(e) => agentChat.setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              send();
+            }}
+          />
+        )}
+        {agent.usable && (
+          <div className="chat-send">
+            <span id="chat-hint" className="muted small">
+              {/* Without "(via Claude Code)": the name is in the title. */}
+              {agent.destination ? `Goes to ${agent.destination.replace(/ \(.*\)$/, '')}. ` : ''}Shift+Enter: new line
+            </span>
+            <button type="button" className="btn btn-primary" disabled={!s.draft.trim() || s.running !== null || s.sending || s.disconnecting} onClick={send}>
+              {s.sending ? 'Sending…' : 'Send'}
+            </button>
+          </div>
         )}
       </div>
     </>

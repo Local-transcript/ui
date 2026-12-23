@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import { expectFits, log, message, nav, panel, say, shot, SIZES } from './chat-page';
-import { FakeCore, NOTICE } from './fake-core';
+import { BLOCKED_COMPANY, BLOCKED_SETTINGS, FakeCore, NOTICE } from './fake-core';
 
 /** Chat with the user's own agent, against a simulated core (no agent, no account, no network). */
 let core: FakeCore;
@@ -241,6 +241,134 @@ for (const size of SIZES) {
       await restart.click();
       await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeVisible();
       expect(core.all.filter((m) => m === 'summary.run')).toHaveLength(1);
+    });
+
+    for (const [problem, text] of [['blocked-settings', BLOCKED_SETTINGS], ['blocked-company', BLOCKED_COMPANY]] as const) {
+      test(`${problem}: one clear refusal, before connecting and while connected`, async ({ page }) => {
+        const p = panel(page);
+        const button = (name: string | RegExp) => p.getByRole('button', { name });
+        const refusedOnce = async () => {
+          await expect(p.getByText(text)).toHaveCount(1);
+          await expect(p.getByText(text)).toBeInViewport({ ratio: 1 });
+          await expect(button('Check again')).toHaveCount(1);
+          await expect(button(/^(Connect|Send|New chat|How to install)/)).toHaveCount(0);
+          await expectFits(page);
+        };
+        // Before connecting, without a chat and with one.
+        core.agent = problem;
+        await openChat(page);
+        await refusedOnce();
+        await expect(button('Check again')).toBeFocused();
+        await shot(page, `${problem}-before`);
+        core.addChat('Trip', 'Plan a trip', 'Start with the train.');
+        await button('Check again').click();
+        await expect(log(page)).toContainText('Start with the train.');
+        await expect(button('Disconnect')).toHaveCount(0);
+        await refusedOnce();
+        await shot(page, `${problem}-before-with-chat`);
+        await button('Chats (1)').click();
+        await button('Delete Trip').click();
+        await button('Delete chat').click();
+        await expect(button('Check again')).toBeVisible();
+        expect(core.chats).toEqual([]);
+        expect(core.count('agent.connect')).toBe(0);
+
+        core.agent = 'ok';
+        await button('Check again').click();
+        await button('Connect Claude Code').click();
+        await say(page, 'First');
+        core.write('Answer one.');
+        core.end();
+        await expect(log(page)).toContainText('Answer one.');
+
+        // While connected.
+        core.agent = problem;
+        await message(page).fill('Not sent yet');
+        await message(page).press('Enter');
+        await refusedOnce();
+        await expect(message(page)).toHaveValue('Not sent yet');
+        await message(page).press('Enter');
+        expect(core.count('agent.send')).toBe(2);
+        expect(core.chats[0]!.messages).toHaveLength(2);
+        await expect(log(page)).toContainText('Answer one.');
+        await shot(page, `${problem}-connected`);
+        core.agent = 'ok';
+        await button('Check again').click();
+        await button('Send').click();
+        await expect(log(page).getByText('Not sent yet')).toBeVisible();
+      });
+    }
+
+    for (const agent of ['not-found', 'too-old'] as const) {
+      test(`an agent that is ${agent} on sending: the reason appears once`, async ({ page }) => {
+        core.connected = true;
+        await openChat(page);
+        await expect(message(page)).toBeVisible();
+        core.agent = agent;
+        await message(page).fill('Hello');
+        await message(page).press('Enter');
+        await expect(panel(page).getByText(core.help()!)).toHaveCount(1);
+        await expect(panel(page).getByRole('button', { name: 'Check again' })).toHaveCount(1);
+        await expect(message(page)).toHaveValue('Hello');
+        await expectFits(page);
+      });
+    }
+
+    test('a core that ends during a reply: the error without "is writing" and Stop', async ({ page }) => {
+      core.connected = true;
+      await openChat(page);
+      await say(page, 'Hello');
+      core.write('Half of');
+      await expect(log(page)).toContainText('Half of');
+      core.gone = true;
+      await expect(panel(page).getByRole('alert')).toContainText('The connection to the core is closed.');
+      await expect(panel(page).getByText('is writing')).toHaveCount(0);
+      await expect(panel(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+      await expect(log(page)).toContainText('Half of');
+      await expectFits(page);
+      await shot(page, 'core-gone');
+      core.end('stopped');
+      core.gone = false;
+      await panel(page).getByRole('button', { name: 'Check again' }).click();
+      await expect(log(page)).toContainText('[!] Stopped.');
+      await expect(panel(page).getByRole('alert')).toHaveCount(0);
+    });
+
+    test('Disconnect, idle and during a reply, by mouse and by keyboard', async ({ page }) => {
+      core.connected = true;
+      const button = panel(page).getByRole('button', { name: 'Disconnect' });
+      const connect = panel(page).getByRole('button', { name: 'Connect Claude Code' });
+      await openChat(page);
+      await say(page, 'Hello');
+      core.write('All of it.');
+      core.end();
+      await expect(panel(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+      await expectFits(page);
+      await shot(page, 'disconnect-idle');
+      await button.click();
+      await expect(connect).toBeFocused();
+      await expect(button).toHaveCount(0);
+      await expectFits(page);
+      await shot(page, 'disconnected');
+      await connect.click();
+      await expect(log(page)).toContainText('All of it.');
+
+      await say(page, 'And more?');
+      core.write('Half of');
+      await expect(log(page)).toContainText('Half of');
+      await expectFits(page);
+      await shot(page, 'disconnect-writing');
+      await panel(page).getByRole('button', { name: 'Close chat' }).focus();
+      await page.keyboard.press('Shift+Tab');
+      await expect(button).toBeFocused();
+      await shot(page, 'disconnect-focus');
+      await page.keyboard.press('Enter');
+      await expect(connect).toBeFocused();
+      expect(core.running()).toBeUndefined();
+      await page.keyboard.press('Enter');
+      await expect(log(page)).toContainText('Half of');
+      await expect(log(page)).toContainText('[!] Stopped.');
+      await expect(panel(page).getByRole('button', { name: 'Chats (1)' })).toBeVisible();
     });
 
     test('all screens are reached from the navigation, with nothing cut off', async ({ page }) => {
