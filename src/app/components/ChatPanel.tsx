@@ -84,7 +84,7 @@ function titleOf(s: ChatState): string {
 
 /** Before there is a connected agent: what is missing, and what to do. */
 function Setup({ s }: { s: ChatState }): React.JSX.Element {
-  const { recordingState, txStage } = useApp();
+  const { recordingState, txStage, summarizing } = useApp();
   if (s.phase === 'no-core') {
     return isDesktopApp() ? (
       <p className="warn">Chat needs the app's background part, and it did not start. Close the app and open it again.</p>
@@ -96,7 +96,7 @@ function Setup({ s }: { s: ChatState }): React.JSX.Element {
     if (s.restart === 'still-old') {
       return <p className="warn">The background part is still too old for chat. Update the app, then open Chat again.</p>;
     }
-    const busy = !['IDLE', 'COMPLETED'].includes(recordingState) || Object.keys(txStage).length > 0;
+    const busy = !['IDLE', 'COMPLETED'].includes(recordingState) || Object.keys({ ...txStage, ...summarizing }).length > 0;
     const working = s.restart === 'working';
     return (
       <>
@@ -107,7 +107,7 @@ function Setup({ s }: { s: ChatState }): React.JSX.Element {
         </p>
         {s.restart === 'busy' && (
           <p className="warn" role="status">
-            It is busy now. Finish the recording, transcription or download first, then try again.
+            It is busy now. Wait until the recording, transcription, summary or download is finished, then try again.
           </p>
         )}
         {s.error && <p className="error" role="alert">{s.error}</p>}

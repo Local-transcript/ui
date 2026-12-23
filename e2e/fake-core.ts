@@ -5,6 +5,9 @@
  * bridge and by `src/app/agent-chat.test.ts` directly. The app only sees
  * `call(method, params)`, so a client of the real core fits in its place.
  */
+/** Word for word the notice of the real core. */
+export const NOTICE = 'Messages go to Anthropic through your own Claude account. Claude Code adds basic details such as the folder path, system version, date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. Your meetings are not shared.';
+
 type Row = Record<string, unknown>;
 interface Message { id: string; role: 'user' | 'agent'; text: string; at: number; state: 'streaming' | 'done' | 'stopped' | 'failed'; error: string | null }
 interface Chat { id: string; title: string; createdAt: number; updatedAt: number; running: boolean; messages: Message[] }
@@ -22,6 +25,8 @@ export class FakeCore {
   live = false;
   /** Refuse the next call of a method with this message. */
   failNext = new Map<string, string>();
+  /** Never answer the next call of a method: it was lost with the core that stopped. */
+  loseNext = new Set<string>();
   /** Milliseconds before a method answers. */
   delay = new Map<string, number>();
   deleteNote: string | null = null;
@@ -74,6 +79,7 @@ export class FakeCore {
     if (method.startsWith('agent.') || method === 'core.shutdown') this.calls.push({ method, params, at: Date.now() });
     const wait = this.delay.get(method);
     if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (this.loseNext.delete(method)) return new Promise(() => undefined);
     const refusal = this.failNext.get(method);
     if (refusal !== undefined) {
       this.failNext.delete(method);
@@ -108,7 +114,7 @@ export class FakeCore {
         id: 'claude-code', name: 'Claude Code', found, version: found ? (this.agent === 'too-old' ? '1.0.3' : '2.1.0') : null,
         usable: this.agent === 'ok', problem: this.agent === 'ok' ? null : this.agent, help,
         helpUrl: 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
-        notice: 'Messages go to Anthropic through your own Claude account. Your meetings are not shared.',
+        notice: NOTICE,
       }],
     };
   }

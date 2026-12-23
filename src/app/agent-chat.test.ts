@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeCore } from '../../e2e/fake-core';
-import { AgentChat, POLL_MS } from './agent-chat';
+import { AgentChat, POLL_MS, UNCLEAR } from './agent-chat';
 import { setCoreMode } from '../platform/core';
 
 let core: FakeCore;
@@ -185,6 +185,50 @@ describe('a reply', () => {
     expect(chat.get().draft).toBe('Second');
   });
 
+  it('a lost question while a reply is written is asked again', async () => {
+    await sendText('Hello');
+    core.loseNext.add('agent.chat');
+    core.write('Hi');
+    core.end();
+    await tick(6_000);
+    expect(texts()).toEqual(['Hello', 'Hi']);
+    expect(chat.get()).toMatchObject({ running: null, error: null });
+  });
+
+  it.each(['no answer', 'The core closed the connection.'])('a send that ends unclear is not repeated: %s', async (how) => {
+    core.addChat('Old', 'Hello', 'b'); // the same words, from before
+    await chat.refresh();
+    await chat.openChat(core.chats[0]!.id);
+    if (how === 'no answer') core.loseNext.add('agent.send');
+    else core.failNext.set('agent.send', how);
+    void sendText('Hello');
+    await tick(30_000);
+    expect(core.count('agent.send')).toBe(1);
+    expect(chat.get()).toMatchObject({ sending: false, draft: 'Hello', error: UNCLEAR });
+    expect(texts()).toEqual(['Hello', 'b']);
+  });
+
+  it.each([false, true])('a send that was done without an answer is shown, in a new chat: %s', async (isNew) => {
+    const old = core.addChat('Old', 'a', 'b');
+    await chat.refresh();
+    if (isNew) chat.newChat();
+    else await chat.openChat(old.id);
+    const call = core.call.bind(core);
+    core.call = async (m, p) => {
+      const answer = await call(m, p);
+      if (m === 'agent.send') throw 'The core closed the connection.';
+      return answer;
+    };
+    await sendText('Hello');
+    expect(core.count('agent.send')).toBe(1);
+    expect(texts()).toEqual(isNew ? ['Hello', ''] : ['a', 'b', 'Hello', '']);
+    expect(chat.get()).toMatchObject({ sending: false, draft: '', error: null, running: core.running()!.id });
+    core.write('Hi');
+    core.end();
+    await tick(POLL_MS);
+    expect(texts()!.at(-1)).toBe('Hi');
+  });
+
   it('gives up after some failed questions, and goes on after "Check again"', async () => {
     await sendText('Hello');
     core.delay.clear();
@@ -238,6 +282,26 @@ describe('several chats', () => {
     await chat.openChat(older!.id);
     await tick(500);
     await slow;
+    expect(texts()).toEqual(['a', 'b']);
+  });
+
+  it('an error about a chat that was left is not shown in the next one', async () => {
+    const [newer, older] = core.chats;
+    core.delay.set('agent.chat', 500);
+    core.failNext.set('agent.chat', 'Lost.');
+    const slow = chat.openChat(newer!.id);
+    core.delay.clear();
+    await tick(500);
+    void slow;
+    expect(chat.get().error).toBe('Lost.');
+    core.delay.set('agent.chat', 500);
+    const left = chat.openChat(newer!.id);
+    core.delay.clear();
+    await chat.openChat(older!.id);
+    core.failNext.set('agent.chat', 'Lost.');
+    await tick(500);
+    await left;
+    expect(chat.get()).toMatchObject({ chatId: older!.id, error: null });
     expect(texts()).toEqual(['a', 'b']);
   });
 
@@ -296,6 +360,28 @@ describe('a core from before chat', () => {
     const calls = core.calls.length;
     await tick(20_000);
     expect(core.calls.length).toBe(calls);
+  });
+
+  it.each(['core.shutdown', 'agent.status', 'agent.chats'])('a lost %s does not hold up the restart', async (method) => {
+    core.connected = true;
+    core.loseNext.add(method);
+    if (method === 'core.shutdown') core.old = false; // it did stop
+    void chat.restartCore(false);
+    await tick(12_000);
+    expect(chat.get()).toMatchObject({ phase: 'ready', restart: null, error: null });
+  });
+
+  it('a core that never answers again ends the restart, and "Check again" still works', async () => {
+    core.old = false;
+    core.delay.set('agent.status', 7_000); // each answer comes too late for its question
+    void chat.restartCore(false);
+    await tick(25_000);
+    expect(chat.get()).toMatchObject({ phase: 'error', restart: null, error: 'The background part of the app did not answer. Try again.' });
+    await tick(20_000); // the late answers change nothing
+    expect(chat.get().phase).toBe('error');
+    void chat.refresh();
+    await tick(7_000);
+    expect(chat.get()).toMatchObject({ phase: 'ready', error: null });
   });
 
   it('a connection that closes during the restart is part of it', async () => {

@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import { expectFits, log, message, nav, panel, say, shot, SIZES } from './chat-page';
-import { FakeCore } from './fake-core';
+import { FakeCore, NOTICE } from './fake-core';
 
 /** Chat with the user's own agent, against a simulated core (no agent, no account, no network). */
 let core: FakeCore;
@@ -115,14 +115,17 @@ for (const size of SIZES) {
       core.agent = 'ok';
       await panel(page).getByRole('button', { name: 'Check again' }).click();
       await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeFocused();
-      await expect(panel(page)).toContainText('Messages go to Anthropic');
+      await expect(panel(page)).toContainText(NOTICE);
       await expectFits(page);
+      // The notice and the button below it are both in view, without scrolling.
+      await expect(panel(page).getByText(NOTICE)).toBeInViewport({ ratio: 1 });
+      await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeInViewport({ ratio: 1 });
       await shot(page, '04-found');
       expect(core.count('agent.connect')).toBe(0);
 
       await panel(page).getByRole('button', { name: 'Connect Claude Code' }).click();
       await expect(message(page)).toBeFocused();
-      await expect(log(page)).toContainText('Messages go to Anthropic');
+      await expect(log(page)).toContainText(NOTICE);
       await expectFits(page);
       await shot(page, '05-empty');
 
@@ -219,6 +222,25 @@ for (const size of SIZES) {
       core.busy = false;
       await restart.click();
       await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeVisible();
+    });
+
+    test('a core that is too old is not restarted while a summary is written', async ({ page }) => {
+      core.old = true;
+      await core.call('db.put', { store: 'meetings', value: { id: 'm1', title: 'Weekly', createdAt: 1, updatedAt: 1, durationMs: 1000, transcriptionStatus: 'completed' } });
+      core.settings['llm-config'] = { preset: 'ollama', baseUrl: 'http://localhost:11434/v1', completionsPath: '/chat/completions', apiKey: '', model: 'llama3.1' };
+      core.delay.set('summary.run', 3_000);
+      await openChat(page, '/#/wrapup/m1/summary'); // starts the summary by itself
+      await expect.poll(() => core.all).toContain('summary.run');
+      const restart = panel(page).getByRole('button', { name: 'Restart background part' });
+      await restart.click();
+      await expect(panel(page)).toContainText('It is busy now. Wait until the recording, transcription, summary or download is finished');
+      await expectFits(page);
+      await shot(page, '15-busy-summary');
+      expect(core.count('core.shutdown')).toBe(0);
+      await page.waitForTimeout(3_000);
+      await restart.click();
+      await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeVisible();
+      expect(core.all.filter((m) => m === 'summary.run')).toHaveLength(1);
     });
 
     test('all screens are reached from the navigation, with nothing cut off', async ({ page }) => {

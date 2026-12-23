@@ -6,7 +6,7 @@
  * Only `send` puts anything online. Nothing here runs before the Chat panel
  * is opened (`src/app/agent-chat.ts`).
  */
-import { coreCall } from './core';
+import { coreCall, NoAnswer, within } from './core';
 
 export interface AgentInfo {
   id: string;
@@ -52,19 +52,27 @@ export interface Chat extends ChatSummary {
   messages: ChatMessage[];
 }
 
+/** Reading what the core has. */
+const QUICK_MS = 5_000;
+/** The core first starts the agent twice to look at it, and gives it 10 s each time. */
+const CHECK_MS = 25_000;
+/** Deleting: that, and the agent deletes its own copy (up to 30 s). */
+const DELETE_MS = 60_000;
+
+/** Every call ends: with an answer, or with `NoAnswer`. */
 export const agentApi = {
-  status: () => coreCall<AgentStatus>('agent.status'),
-  connect: (agent: string) => coreCall<AgentStatus>('agent.connect', { agent }),
-  chats: () => coreCall<ChatSummary[]>('agent.chats'),
-  chat: (chatId: string) => coreCall<Chat>('agent.chat', { chatId }),
+  status: (limit = CHECK_MS) => within(limit, coreCall<AgentStatus>('agent.status')),
+  connect: (agent: string) => within(CHECK_MS, coreCall<AgentStatus>('agent.connect', { agent })),
+  chats: () => within(QUICK_MS, coreCall<ChatSummary[]>('agent.chats')),
+  chat: (chatId: string) => within(QUICK_MS, coreCall<Chat>('agent.chat', { chatId })),
   /** Answers at once; the reply grows in `chat`. No `chatId` = a new chat. */
   send: (text: string, chatId: string | null) =>
-    coreCall<{ chatId: string; messageId: string; replyId: string }>('agent.send', chatId ? { text, chatId } : { text }),
-  stop: (chatId: string) => coreCall<{ stopped: boolean }>('agent.stop', { chatId }),
+    within(CHECK_MS, coreCall<{ chatId: string; messageId: string; replyId: string }>('agent.send', chatId ? { text, chatId } : { text })),
+  stop: (chatId: string) => within(2 * QUICK_MS, coreCall<{ stopped: boolean }>('agent.stop', { chatId })),
   remove: (chatId: string) =>
-    coreCall<{ deleted: boolean; agentCopyDeleted: boolean; note: string | null }>('agent.delete', { chatId }),
+    within(DELETE_MS, coreCall<{ deleted: boolean; agentCopyDeleted: boolean; note: string | null }>('agent.delete', { chatId })),
   /** Refused while the core records or transcribes. The shell starts the bundled core on the next call. */
-  restartCore: () => coreCall<null>('core.shutdown', { whenIdle: true }),
+  restartCore: () => within(QUICK_MS, coreCall<null>('core.shutdown', { whenIdle: true })),
 };
 
 export type AgentApi = typeof agentApi;
@@ -77,4 +85,9 @@ export function errorText(err: unknown): string {
 /** A core from before `agent.*`. */
 export function isOldCore(err: unknown): boolean {
   return /^unknown method/i.test(errorText(err));
+}
+
+/** The core may have done the call, or not: it never answered, or stopped in the middle. */
+export function isUnclear(err: unknown): boolean {
+  return err instanceof NoAnswer || errorText(err) === 'The core closed the connection.';
 }

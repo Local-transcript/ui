@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expectFits, log, message, nav, panel, say, shot, SIZES } from './chat-page';
+import { NOTICE } from './fake-core';
 import { installShell, LTCD, speechWav, TestCore, withSink } from './test-core';
 
 /**
@@ -73,7 +74,7 @@ for (const size of SIZES) {
       await panel(page).getByRole('button', { name: 'Check again' }).click();
       await expect(connect(page)).toBeFocused();
       await expect(panel(page)).toContainText('2.1.0');
-      await expect(panel(page)).toContainText('Messages go to Anthropic through your own Claude account. Your meetings are not shared.');
+      await expect(panel(page)).toContainText(NOTICE);
       await expectFits(page);
       await shot(page, 'real-03-found');
       expect(await conversations()).toEqual([]);
@@ -202,6 +203,27 @@ test('one reply at a time: a refused message stays in the field', async ({ page 
   await core.call('agent.stop', { chatId: other.chatId });
   await expect(log(page)).toContainText('[!] Stopped.');
   await expect(panel(page).getByRole('button', { name: 'Send' })).toBeEnabled();
+});
+
+test('the core stops during a send: not sent again, said so, and the chat works on', async ({ page }) => {
+  await openConnected(page);
+  await say(page, 'hello');
+  await expect(log(page)).toContainText(REPLY);
+  core.freeze();
+  await message(page).fill('once only');
+  await message(page).press('Enter');
+  await expect(panel(page).getByRole('button', { name: 'Sending…' })).toBeVisible();
+  await page.waitForTimeout(300);
+  core.kill();
+  await expect(panel(page).getByRole('alert')).toContainText('It is unclear whether your message was sent.');
+  await expectFits(page);
+  await shot(page, 'real-09-unclear');
+  await expect(message(page)).toHaveValue('once only');
+  await expect(log(page)).toContainText(REPLY);
+  expect(await conversations()).toHaveLength(1); // "hello"
+  await message(page).press('Enter');
+  await expect(log(page)).toContainText(`Still the same chat. Your message has 9 characters. ${REPLY}`);
+  expect(await conversations()).toHaveLength(2);
 });
 
 test('Settings lists each message sent, without its text', async ({ page }) => {
