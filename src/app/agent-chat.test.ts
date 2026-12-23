@@ -84,6 +84,39 @@ describe('before a chat', () => {
     expect(chat.get().chats.map((c) => c.title)).toEqual(['Newer', 'Older']);
     expect(texts()).toEqual(['c', 'd']);
   });
+
+  it('allows look changes with the Connect whose notice spoke of them', async () => {
+    Object.assign(core, { lookState: { look: {}, rev: 1 }, lookSwitch: null });
+    chat.open();
+    await tick();
+    expect(core.count('agent.setSwitch')).toBe(0);
+    await chat.connect('claude-code');
+    expect(core.calls.map((c) => c.method).filter((m) => /connect|setSwitch/.test(m))).toEqual(['agent.connect', 'agent.setSwitch']);
+    expect(chat.get()).toMatchObject({ phase: 'ready', error: null, status: { connected: 'claude-code', switches: { look: true } } });
+  });
+
+  it('chat works, and the question stays, when that switch cannot be set', async () => {
+    Object.assign(core, { lookState: { look: {}, rev: 1 }, lookSwitch: null });
+    core.failNext.set('agent.setSwitch', 'No.');
+    chat.open();
+    await tick();
+    await chat.connect('claude-code');
+    expect(chat.get()).toMatchObject({ phase: 'ready', connecting: false, error: null, status: { connected: 'claude-code', switches: { look: null } } });
+    await chat.allowLookChanges();
+    expect(chat.get()).toMatchObject({ error: null, status: { switches: { look: true } } });
+  });
+
+  it('allows nothing when the notice did not speak of it, or Connect failed', async () => {
+    chat.open();
+    await tick();
+    Object.assign(core, { lookState: { look: {}, rev: 1 }, lookSwitch: null }); // a newer core since
+    await chat.connect('claude-code');
+    expect(chat.get().status).toMatchObject({ connected: 'claude-code', switches: { look: null } });
+    await chat.disconnect();
+    core.failNext.set('agent.connect', 'No.');
+    await chat.connect('claude-code');
+    expect(core.count('agent.setSwitch')).toBe(0);
+  });
 });
 
 describe('a reply', () => {

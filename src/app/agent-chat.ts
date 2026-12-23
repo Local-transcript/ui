@@ -122,9 +122,11 @@ export class AgentChat {
 
   async connect(agent: string): Promise<void> {
     if (this.state.connecting || this.state.disconnecting) return;
+    // Only a notice that spoke of look changes counts as asking for them.
+    const told = this.state.status?.actions?.includes('look') ?? false;
     this.set({ connecting: true, error: null, note: null });
     try {
-      await this.change(this.api.connect(agent));
+      await this.change(this.api.connect(agent).then((status) => (told ? this.withLook(status) : status)));
     } catch (err) {
       const known = await this.refresh();
       const connected = this.state.status?.connected === agent;
@@ -132,6 +134,12 @@ export class AgentChat {
     } finally {
       this.set({ connecting: false });
     }
+  }
+
+  /** Connected after a notice about look changes: allow them. If that fails, chat works and "Allow look changes" is shown. */
+  private withLook(status: AgentStatus): Promise<AgentStatus> {
+    if (status.connected === null || !status.actions?.includes('look') || status.switches?.look === true) return Promise.resolve(status);
+    return this.api.setSwitch('look', true).catch(() => ({ ...status, switches: { ...status.switches, look: null } }));
   }
 
   /** Back to the Connect view. The core stops a running reply and keeps the chats. */

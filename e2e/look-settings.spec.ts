@@ -45,6 +45,19 @@ test('an already connected person must allow look changes once', async ({ page }
   expect(core.count('agent.setSwitch')).toBe(1);
 });
 
+for (const works of [true, false]) test(`Connect with the look notice ${works ? 'allows look changes at once' : 'keeps the question when the switch fails'}`, async ({ page }) => {
+  const core = await show(page, { name: 'Home', path: '/#/' });
+  core.lookSwitch = null;
+  if (!works) core.failNext.set('agent.setSwitch', 'No.');
+  await nav(page, 'Chat').click();
+  await expect(panel(page).getByText('The current look and names of saved looks are sent along.')).toBeVisible();
+  await panel(page).getByRole('button', { name: /^Connect/ }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(works ? 0 : 1);
+  await expect(panel(page).getByRole('alert')).toHaveCount(0);
+  expect(core.count('agent.setSwitch')).toBe(1);
+});
+
 test('switched-off buttons can be read in Night, stripes included', async ({ page }) => {
   await show(page, { name: 'Setup', path: '/#/setup/5' });
   const found = await page.evaluate(() => {
