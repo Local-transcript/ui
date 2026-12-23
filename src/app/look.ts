@@ -80,6 +80,21 @@ export const STANDARD_LOOK: Look = {
   fonts: { titles: 'archivo', text: 'jetbrains' },
 };
 
+/** The core's ready-made Night, mirrored for sealed UI screenshots and tests. */
+export const NIGHT_LOOK: Look = {
+  format: 1,
+  base: 'dark',
+  colors: {
+    page: '#0b0c0e', surface: '#141518', panel: '#1b1d21', field: '#0f1012', fieldLine: '#6b707b',
+    wash: '#22252a', text: '#ececee', muted: '#a3a6ad', faint: '#8a8d95', link: '#9dbdff',
+    line: '#3d4149', rule: '#26282d', bar: '#141518', onBar: '#ececee', onBarSoft: '#b4b7be',
+    barMark: '#ff8a7a', selected: '#2d3037', onSelected: '#ffffff', button: '#ececee', onButton: '#0b0c0e',
+    brand: '#1b1d21', onBrand: '#ececee', accent: '#ff8a7a', onAccent: '#0b0c0e', dots: '#2c2f36', dotsQuiet: '#2c2f36',
+  },
+  corners: 14, frame: 1, shadow: { kind: 'none', depth: 0, color: '#000000' }, spacing: 1,
+  caps: false, dots: false, motion: true, fonts: { titles: 'system', text: 'system' },
+};
+
 type Raw = Record<string, unknown>;
 const record = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
 const colour = (v: unknown, or: string): string => (typeof v === 'string' && isHex(v) ? v.toLowerCase() : or);
