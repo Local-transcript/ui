@@ -78,6 +78,15 @@ export function contrast(a: string, b: string): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
+/** Downward to two decimals, so a value just under the threshold never looks like a pass. */
+export function contrastLabel(ratio: number): string {
+  return (Math.floor((ratio + Number.EPSILON) * 100) / 100).toFixed(2);
+}
+
+export function readablePair(text: string, background: string, needed = 4.5): boolean {
+  return contrast(text, background) >= needed;
+}
+
 /** The text colour (black or white) with the best contrast on `hex`, and its ratio. */
 export function textOn(hex: string): { color: '#000000' | '#ffffff'; ratio: number } {
   const onBlack = contrast(hex, '#000000');
