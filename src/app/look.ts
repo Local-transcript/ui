@@ -242,6 +242,15 @@ const FONTS: Record<TitleFont, { stack: string; title: number; text: [number, nu
 const SPACES = { '2xs': 4, xs: 6, sm: 8, md: 12, lg: 16, xl: 18, '2xl': 24, '3xl': 32, section: 48 };
 const SHADOWS = { xs: 3, sm: 4, md: 5, lg: 7, xl: 9, stop: 6 };
 
+/** The stripes of a switched-off button: the thin-line colour, as far as the text on them stays readable. */
+function offStripe(text: string, surface: string, rule: string): string {
+  for (const part of [1, 0.75, 0.5, 0.25]) {
+    const stripe = blend(rule, surface, part);
+    if (readablePair(text, stripe)) return stripe;
+  }
+  return surface;
+}
+
 /** The colour of `--name` for each colour of a look. */
 const TOKEN: Record<LookColour, string> = {
   page: '--page', surface: '--paper', panel: '--panel', field: '--field', fieldLine: '--field-line', wash: '--pink-wash',
@@ -271,6 +280,7 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
   for (const name of LOOK_COLOURS) vars[TOKEN[name]] = c[name];
   // Frames of controls on a title bar, where the usual line would not be seen.
   vars['--bar-line'] = contrast(c.line, c.bar) >= 1.5 ? c.line : c.onBar;
+  vars['--off-stripe'] = offStripe(c.faint, c.surface, c.rule);
   vars['--record-lamp'] = contrast(c.accent, c.bar) >= 3 ? c.accent : c.onBar;
   vars['--select-block'] = c.bar;
   vars['--select-arrow'] = arrow(c.onBar);

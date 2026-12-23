@@ -45,6 +45,32 @@ test('an already connected person must allow look changes once', async ({ page }
   expect(core.count('agent.setSwitch')).toBe(1);
 });
 
+test('switched-off buttons can be read in Night, stripes included', async ({ page }) => {
+  await show(page, { name: 'Setup', path: '/#/setup/5' });
+  const found = await page.evaluate(() => {
+    const classes = ['btn', 'btn btn-primary', 'btn btn-hot', 'btn btn-danger', 'btn btn-sm btn-primary', 'btn btn-hero'];
+    const places = ['card', 'cta-red', 'rec-hero', 'rec-alert', 'chat-send', 'record-hero'];
+    for (const place of places) for (const cls of classes) {
+      const box = Object.assign(document.createElement('div'), { className: place });
+      const button = Object.assign(document.createElement('button'), { className: cls, disabled: true, textContent: 'Off' });
+      box.append(button);
+      document.querySelector('#root')!.append(box);
+    }
+    return [...document.querySelectorAll<HTMLButtonElement>('.btn:disabled')].map((el) => {
+      const s = getComputedStyle(el);
+      const light = (rgb: string) => {
+        const [r, g, b] = rgb.match(/[\d.]+/g)!.map((n) => { const v = +n / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const ratio = (a: string, b: string) => { const [x, y] = [light(a), light(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const stripes = s.backgroundImage.match(/rgba?\([^)]*\)/g)!.filter((c) => c !== 'rgba(0, 0, 0, 0)');
+      return { cls: el.className, on: el.parentElement!.className, worst: Math.min(...[s.backgroundColor, ...stripes].map((c) => ratio(s.color, c))), stripes: stripes.length, opacity: s.opacity };
+    });
+  });
+  expect(found.length).toBeGreaterThan(36); // the real one of this step too
+  expect(found.filter((f) => f.worst < 4.5 || !f.stripes || f.opacity !== '1')).toEqual([]);
+});
+
 test('saved action lines show refusals and undo completed look changes', async ({ page }) => {
   const core = await show(page, { name: 'Home', path: '/#/' });
   core.connected = true;

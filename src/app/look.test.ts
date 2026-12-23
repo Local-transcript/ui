@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_APPEARANCE, PRESETS, themeVars } from './theme';
+import { DEFAULT_APPEARANCE, PRESETS, contrast, themeVars } from './theme';
 import { NIGHT_LOOK, STANDARD_LOOK, checkedCopy, fromAppearance, lookStyle, readLook, readable, withChanges } from './look';
 
 describe('look data', () => {
@@ -65,6 +65,14 @@ describe('the copy for the first picture', () => {
     expect(readable(colours({ dots: '#101010' }, STANDARD_LOOK))).toBe(false);
     expect(readable(withChanges(STANDARD_LOOK, { colors: { dots: '#101010' }, dots: false }))).toBe(true);
     expect(readable(colours({ accent: '#ffffff' }, STANDARD_LOOK))).toBe(false); // white dots behind white text while recording
+  });
+
+  it('keeps the text of a switched-off button readable on its stripes', () => {
+    const { vars } = lookStyle(NIGHT_LOOK);
+    expect(contrast(vars['--faint']!, vars['--off-stripe']!)).toBeGreaterThanOrEqual(4.5);
+    expect(vars['--off-stripe']).not.toBe(vars['--paper']);
+    // No room at all: no stripes.
+    expect(lookStyle(withChanges(NIGHT_LOOK, { colors: { faint: '#7e8188' } })).vars['--off-stripe']).toBe('#141518');
   });
 
   it('judges converted presets like the core: weak placeholder text on the warning box', () => {

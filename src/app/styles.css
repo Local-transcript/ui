@@ -1402,5 +1402,7 @@ progress { overflow: hidden; }
 .quiet-bar .card > :is(strong, .model-title, .card-title):first-child { border-bottom: var(--rule-line); }
 /* own colours were checked at full strength, so nothing may be see-through */
 .own-colours :is(kbd, .wrap-sub, .format-detail, .model-pick.off, .set-row.off) { opacity: 1; }
+/* a switched-off button stands on the card colour, whatever it stands on when it works */
+.own-colours .btn.btn:disabled { color: var(--faint); background-color: var(--paper); background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--off-stripe) 6px 7px); }
 .own-colours :is(.model-pick.off, .set-row.off) { color: var(--faint); }
 .own-colours :is(.page-head, .cta-red, .record-hero, .first-hero) :is(a, .link-btn) { color: var(--on-brand); }
