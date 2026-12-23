@@ -64,6 +64,8 @@ export class FakeCore {
   calls: { method: string; params: Row; at: number }[] = [];
   /** Every method, also the ones that are not about chat. */
   all: string[] = [];
+  /** Fixed answers for methods not simulated below, or in place of them. */
+  answers = new Map<string, unknown>();
   private tables = new Map<string, Map<string, Row>>();
   settings: Row = { 'migrate.filesImportedAt': 1, 'migrate.webviewImportedAt': 1 };
   private recording: { id: string; startedAt: number } | null = null;
@@ -90,6 +92,12 @@ export class FakeCore {
     return chat;
   }
 
+  /** A row in the storage; a meeting also gets a recorded file. */
+  put(store: string, row: Row): void {
+    this.table({ store }).set(String(row.id ?? row.key), row);
+    if (store === 'meetings') this.recorded.add(String(row.id));
+  }
+
   /** The agent writes some more. */
   write(text: string): void {
     this.reply().text += text;
@@ -114,6 +122,7 @@ export class FakeCore {
     }
     if (this.gone && method.startsWith('agent.')) throw this.goneText;
     if (this.old && method.startsWith('agent.')) throw `Unknown method: ${method}`;
+    if (this.answers.has(method)) return structuredClone(this.answers.get(method));
     // A copy, as over a socket: nothing the app holds changes by itself.
     return structuredClone((await this.answer(method, params)) ?? null);
   }
