@@ -198,10 +198,17 @@ messages to another server. While such a block is there and not empty, or one of
 be read or understood, Chat does not connect or send, and says which file it is. There is no way
 to continue anyway. The files are Claude Code's own (`~/.claude.json` and `~/.claude/.config.json`,
 or the same in your `CLAUDE_CONFIG_DIR`; yours to edit) and your company's rules for it (for
-whoever manages those). Only the `env` part is checked, and nothing in it is shown or logged. Chats
-you already have can still be read and deleted. Company rules that a server sends while Claude Code
-is starting, or that sit in the Windows registry or a macOS management profile, cannot be checked.
-A reply that uses anything besides text is stopped and marked as failed.
+whoever manages those). Company rules that name a helper program (`policyHelper` or
+`policyHelpers`) are refused too, because it could supply such a block; the helper is never run or
+read. Only these parts are checked, and nothing in them is shown or logged. Chats you already have
+can still be read and deleted. Company rules that a server sends while Claude Code is starting, or
+that sit in the Windows registry or a macOS management profile, cannot be checked, and a block
+written in the moment between the check and the start is missed. A reply that uses anything besides
+text is stopped and marked as failed.
+
+With Omarchy's account switcher, Chat checks and uses the Claude account that is active there, and
+refuses when the switcher gives no usable answer. A chat stays with the account it was started
+with: to continue it, switch back to that account, or start a new chat.
 
 Settings → Storage & privacy → **Network activity** lists every connection the
 app made in the last 30 days (where, why, what was sent). Speaker detection
