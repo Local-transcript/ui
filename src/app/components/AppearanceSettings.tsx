@@ -14,15 +14,18 @@ import { updateAppearance } from '../look';
 /** Settings → Appearance: brand + accent colour, shadow depth, halftone, motion. */
 export function AppearanceSettings(): React.JSX.Element {
   const [look, setLook] = useState<Appearance>(loadAppearance);
+  const [error, setError] = useState('');
   const update = (patch: Partial<Appearance>): void => {
     const next = { ...look, ...patch };
     setLook(next);
-    void updateAppearance(patch, look);
+    setError('');
+    void updateAppearance(patch, look).catch((reason: unknown) => { setLook(look); setError(String(reason)); });
   };
   const onAccent = textOn(look.accent);
 
   return (
     <>
+      {error && <p className="error" role="alert">{error}</p>}
       <section className="card" aria-label="Presets">
         <strong>Presets</strong>
         <div className="preset-grid">

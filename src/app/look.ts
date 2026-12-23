@@ -7,7 +7,7 @@
  * standard one.
  */
 import { DEFAULT_APPEARANCE, contrast, isHex, mix, saveAppearance, textOn, type Appearance } from './theme';
-import { coreCall } from '../platform/core';
+import { coreCall, isCoreApp } from '../platform/core';
 
 export const STANDARD_COLOURS = {
   page: '#ffffff', // behind everything
@@ -75,7 +75,6 @@ export const lookApi = {
 /** Keep the existing five appearance controls editing the active core look. */
 export async function updateAppearance(patch: Partial<Appearance>, current: Appearance): Promise<Appearance> {
   const next = { ...current, ...patch };
-  saveAppearance(next);
   const changes: LookChanges = {
     colors: {}, shadow: {},
     dots: next.halftone, motion: next.motion,
@@ -91,10 +90,21 @@ export async function updateAppearance(patch: Partial<Appearance>, current: Appe
   if (patch.depth !== undefined) changes.shadow = { depth: next.depth };
   try {
     const updated = await lookApi.set(changes);
+    // Older desktop builds can answer an unknown route with null rather than
+    // an error. Keep their five local appearance controls working.
+    if (!updated?.look) {
+      saveAppearance(next);
+      applyLook(fromAppearance(next), true);
+      return next;
+    }
+    saveAppearance(next);
     applyLook(readLook(updated.look));
-  } catch {
+  } catch (error) {
     // Older cores still use the appearance setting, so retain that path.
-    applyLook(fromAppearance(next), true);
+    if (!isCoreApp() || String(error).includes('Not running in the desktop app') || /unknown method.*look\.set/i.test(String(error))) {
+      saveAppearance(next);
+      applyLook(fromAppearance(next), true);
+    } else throw error;
   }
   return next;
 }

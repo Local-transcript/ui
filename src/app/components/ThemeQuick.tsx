@@ -9,6 +9,7 @@ export function ThemeQuick(): React.JSX.Element {
   const { go } = useApp();
   const [open, setOpen] = useState(false);
   const [look, setLook] = useState<Appearance>(loadAppearance);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (open) setLook(loadAppearance());
@@ -17,7 +18,8 @@ export function ThemeQuick(): React.JSX.Element {
   const pick = (patch: Partial<Appearance>) => {
     const next = { ...look, ...patch };
     setLook(next);
-    void updateAppearance(patch, look);
+    setError('');
+    void updateAppearance(patch, look).catch((reason: unknown) => { setLook(look); setError(String(reason)); });
   };
 
   return (
@@ -38,6 +40,7 @@ export function ThemeQuick(): React.JSX.Element {
           </>
         }
       >
+          {error && <p className="error" role="alert">{error}</p>}
           <div className="card-title">
             <strong>theme</strong>
             <button type="button" className="btn btn-sm" aria-label="Close" onClick={() => setOpen(false)}>
