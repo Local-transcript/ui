@@ -48,6 +48,7 @@ import {
 } from '../components/settings/SectionCards.tsx';
 import { GitlabProjectPicker } from '../components/GitlabPicker.tsx';
 import { AppearanceSettings } from '../components/AppearanceSettings.tsx';
+import { LookSettings } from '../components/LookSettings.tsx';
 import { LiveTranscriptionSettings, AutoTranscribeSettings } from '../components/LiveTranscription.tsx';
 import { RemoteTranscriptionSettings } from '../components/RemoteTranscription.tsx';
 import { nativeRecordingEnabled, setNativeRecordingEnabled } from '../../audio/native-recorder';
@@ -325,7 +326,7 @@ export function Settings(): React.JSX.Element {
         </>
       )}
 
-      {tab === 'appearance' && <AppearanceSettings />}
+      {tab === 'appearance' && <><LookSettings /><AppearanceSettings /></>}
 
       {tab === 'app' && (
       <>

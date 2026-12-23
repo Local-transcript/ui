@@ -6,7 +6,7 @@
  * values on <html>. Reading is tolerant: a missing or unknown value is the
  * standard one.
  */
-import { DEFAULT_APPEARANCE, contrast, isHex, mix, textOn, type Appearance } from './theme';
+import { DEFAULT_APPEARANCE, contrast, isHex, mix, saveAppearance, textOn, type Appearance } from './theme';
 import { coreCall } from '../platform/core';
 
 export const STANDARD_COLOURS = {
@@ -57,6 +57,46 @@ export interface Look {
   dots: boolean;
   motion: boolean;
   fonts: { titles: TitleFont; text: TextFont };
+}
+export interface LookState { look: Look; name?: string; id?: string; rev: number; fallback?: boolean }
+export interface LookEntry { id: string; name: string; readyMade: boolean; look: Look }
+
+export const lookApi = {
+  get: () => coreCall<LookState>('look.get'),
+  list: () => coreCall<LookEntry[]>('look.list'),
+  use: (id: string) => coreCall<LookState>('look.use', { id }),
+  set: (changes: LookChanges, partial = true) => coreCall<LookState & { changed: string[] }>('look.set', { changes, partial }),
+  save: (name: string, replace = false) => coreCall<{ id: string; name: string; rev: number }>('look.save', { name, replace }),
+  rename: (id: string, name: string) => coreCall<{ id: string; name: string; rev: number }>('look.rename', { id, name }),
+  remove: (id: string) => coreCall<{ rev: number }>('look.delete', { id }),
+  undo: () => coreCall<LookState>('look.undo'),
+};
+
+/** Keep the existing five appearance controls editing the active core look. */
+export async function updateAppearance(patch: Partial<Appearance>, current: Appearance): Promise<Appearance> {
+  const next = { ...current, ...patch };
+  saveAppearance(next);
+  const changes: LookChanges = {
+    colors: {}, shadow: {},
+    dots: next.halftone, motion: next.motion,
+  };
+  if (patch.brand !== undefined) {
+    const brand = next.brand.toLowerCase();
+    changes.colors = {
+      ...changes.colors, brand, barMark: brand,
+      dots: mix(brand, 0, 0.38), wash: mix(brand, 255, 0.9), onBrand: textOn(brand).color,
+    };
+  }
+  if (patch.accent !== undefined) changes.colors = { ...changes.colors, accent: next.accent.toLowerCase(), onAccent: textOn(next.accent).color };
+  if (patch.depth !== undefined) changes.shadow = { depth: next.depth };
+  try {
+    const updated = await lookApi.set(changes);
+    applyLook(readLook(updated.look));
+  } catch {
+    // Older cores still use the appearance setting, so retain that path.
+    applyLook(fromAppearance(next), true);
+  }
+  return next;
 }
 
 /** Part of a look, as sent to change it. */
@@ -193,6 +233,7 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
   for (const name of LOOK_COLOURS) vars[TOKEN[name]] = c[name];
   // Frames of controls on a title bar, where the usual line would not be seen.
   vars['--bar-line'] = contrast(c.line, c.bar) >= 1.5 ? c.line : c.onBar;
+  vars['--record-lamp'] = contrast(c.accent, c.bar) >= 3 ? c.accent : c.onBar;
   vars['--select-block'] = c.bar;
   vars['--select-arrow'] = arrow(c.onBar);
 

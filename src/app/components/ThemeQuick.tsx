@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Popover } from './Popover.tsx';
-import { ACCENT_SWATCHES, BRAND_SWATCHES, loadAppearance, saveAppearance, type Appearance } from '../theme';
+import { ACCENT_SWATCHES, BRAND_SWATCHES, loadAppearance, type Appearance } from '../theme';
+import { updateAppearance } from '../look';
 import { useApp } from '../store.tsx';
 
 /** Nav window "Theme" cell: brand + accent swatches, and a link to Appearance. */
@@ -16,7 +17,7 @@ export function ThemeQuick(): React.JSX.Element {
   const pick = (patch: Partial<Appearance>) => {
     const next = { ...look, ...patch };
     setLook(next);
-    saveAppearance(next);
+    void updateAppearance(patch, look);
   };
 
   return (

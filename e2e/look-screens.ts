@@ -1,7 +1,8 @@
 import type { Page } from '@playwright/test';
 import { nav, panel } from './chat-page';
 import { FakeCore } from './fake-core';
-import { NIGHT_LOOK } from '../src/app/look';
+import { fromAppearance, NIGHT_LOOK, STANDARD_LOOK } from '../src/app/look';
+import { PRESETS } from '../src/app/theme';
 
 /**
  * Every screen of the app with something on it, on a simulated core and at a
@@ -31,7 +32,15 @@ const MODELS = [['tiny', 78, true], ['base', 148, true], ['small', 488, false], 
 
 export function lookCore(): FakeCore {
   const core = new FakeCore();
-  core.answers.set('look.get', { look: NIGHT_LOOK, name: 'Night', id: 'night', rev: 1 });
+  core.lookState = { look: NIGHT_LOOK, name: 'Night', id: 'night', rev: 1 };
+  core.lookEntries = [
+    { id: 'standard', name: 'Standard look', readyMade: true, look: STANDARD_LOOK },
+    { id: 'night', name: 'Night', readyMade: true, look: NIGHT_LOOK },
+    ...PRESETS.slice(1).map((preset) => ({
+      id: preset.name.toLowerCase(), name: preset.name, readyMade: true,
+      look: fromAppearance({ brand: preset.brand, accent: preset.accent, depth: 1, halftone: true, motion: true }),
+    })),
+  ];
   MEETINGS.forEach(([title, ago, seconds, status, mode], i) => {
     const id = `m${i}`;
     const at = NOW - ago * DAY;

@@ -6,10 +6,10 @@ import {
   PRESETS,
   isHex,
   loadAppearance,
-  saveAppearance,
   textOn,
   type Appearance,
 } from '../theme';
+import { updateAppearance } from '../look';
 
 /** Settings → Appearance: brand + accent colour, shadow depth, halftone, motion. */
 export function AppearanceSettings(): React.JSX.Element {
@@ -17,7 +17,7 @@ export function AppearanceSettings(): React.JSX.Element {
   const update = (patch: Partial<Appearance>): void => {
     const next = { ...look, ...patch };
     setLook(next);
-    saveAppearance(next);
+    void updateAppearance(patch, look);
   };
   const onAccent = textOn(look.accent);
 

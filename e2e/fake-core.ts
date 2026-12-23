@@ -66,6 +66,10 @@ export class FakeCore {
   all: string[] = [];
   /** Fixed answers for methods not simulated below, or in place of them. */
   answers = new Map<string, unknown>();
+  lookState: (Row & { look: Row; rev: number }) | null = null;
+  lookEntries: Array<{ id: string; name: string; readyMade: boolean; look: Row }> = [];
+  lookRev = 1;
+  lookHistory: Row[] = [];
   private tables = new Map<string, Map<string, Row>>();
   settings: Row = { 'migrate.filesImportedAt': 1, 'migrate.webviewImportedAt': 1 };
   private recording: { id: string; startedAt: number } | null = null;
@@ -122,6 +126,7 @@ export class FakeCore {
     }
     if (this.gone && method.startsWith('agent.')) throw this.goneText;
     if (this.old && method.startsWith('agent.')) throw `Unknown method: ${method}`;
+    if (method.startsWith('look.') && this.lookState) return structuredClone(this.look(method, params));
     if (this.answers.has(method)) return structuredClone(this.answers.get(method));
     // A copy, as over a socket: nothing the app holds changes by itself.
     return structuredClone((await this.answer(method, params)) ?? null);
@@ -211,6 +216,60 @@ export class FakeCore {
       name: 'base', engine: 'whisper', installed: true, downloadable: true, path: '/models/base.bin', sizeBytes: 1, accuracy: 2,
       recommended: true, detail: '',
     }];
+  }
+
+  private look(method: string, p: Row): unknown {
+    if (method === 'look.get') return this.lookState;
+    if (method === 'look.list') return this.lookEntries;
+    if (method === 'look.use') {
+      const entry = this.lookEntries.find((item) => item.id === p.id);
+      if (!entry) throw 'Unknown look.';
+      this.lookHistory.push(this.lookState!.look);
+      this.lookState = { look: entry.look, id: entry.id, name: entry.name, rev: ++this.lookRev };
+      return this.lookState;
+    }
+    if (method === 'look.set') {
+      this.lookHistory.push(structuredClone(this.lookState!.look));
+      const changes = p.changes as Row;
+      const oldLook = this.lookState!.look;
+      this.lookState = { ...this.lookState!, look: {
+        ...oldLook, ...changes,
+        colors: { ...(oldLook.colors as Row), ...((changes.colors as Row) ?? {}) },
+        shadow: { ...(oldLook.shadow as Row), ...((changes.shadow as Row) ?? {}) },
+        fonts: { ...(oldLook.fonts as Row), ...((changes.fonts as Row) ?? {}) },
+      }, rev: ++this.lookRev };
+      return this.lookState;
+    }
+    if (method === 'look.undo') {
+      const previous = this.lookHistory.pop();
+      if (!previous) throw 'There is no look change to undo.';
+      this.lookState = { look: previous as Row, name: 'Your last look', id: 'last-own', rev: ++this.lookRev };
+      return this.lookState;
+    }
+    if (method === 'look.save') {
+      const name = String(p.name ?? '').trim();
+      const match = this.lookEntries.find((item) => item.name.toLowerCase() === name.toLowerCase());
+      if (match?.readyMade) throw 'A ready-made look cannot be replaced.';
+      if (match && p.replace !== true) throw `There is already a look called ${name}.`;
+      const id = match?.id ?? `own-${this.lookEntries.length}`;
+      if (match) Object.assign(match, { look: this.lookState!.look });
+      else this.lookEntries.push({ id, name, readyMade: false, look: this.lookState!.look });
+      return { id, name, rev: ++this.lookRev };
+    }
+    if (method === 'look.rename') {
+      const entry = this.lookEntries.find((item) => item.id === p.id && !item.readyMade);
+      if (!entry) throw 'Unknown saved look.';
+      entry.name = String(p.name ?? '').trim();
+      if (this.lookState?.id === entry.id) this.lookState.name = entry.name;
+      return { id: entry.id, name: entry.name, rev: ++this.lookRev };
+    }
+    if (method === 'look.delete') {
+      const before = this.lookEntries.length;
+      this.lookEntries = this.lookEntries.filter((item) => item.id !== p.id || item.readyMade);
+      if (this.lookEntries.length === before) throw 'Unknown saved look.';
+      return { rev: ++this.lookRev };
+    }
+    throw `Unknown method: ${method}`;
   }
 
   private answer(method: string, p: Row): unknown {
