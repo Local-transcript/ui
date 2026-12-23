@@ -190,7 +190,18 @@ all run on this computer. It goes online **only when you click something**:
 | Company calendar | You open Calendar, test, detect or approve an event (invitees you typed get the server's invitation e-mail) | Your calendar server |
 | Transcription server (Open WebUI) | You turned it on in Settings → Models and click Transcribe / Test connection (or Transcribe after recording is on): the recording's speech goes there as 16 kHz WAV pieces | The server you configured |
 | LLM summary | You click Summarize (Ollama stays local; API/Open WebUI/OpenCode/Claude Code send the transcript to that provider) | The endpoint you configured |
-| Chat | You click Connect in Chat and send a message: what you write goes out, and the agent sends the earlier messages of that chat along. Recordings and transcripts are not added; text you paste is. Claude Code adds basic details to each request: the chat folder's full path (it normally contains your computer user name), the system version, the date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. A network proxy that opens encrypted traffic with its own certificate can read messages too. If your own Claude Code settings or company rules contain an `env` block, or cannot be read, Chat refuses to connect and to send and says why: such a block could add web search or send messages to another server. Chats you already have can still be read and deleted. Opening Chat only looks for the agent on this computer | Anthropic, through your own Claude Code and its account |
+| Chat | You click Connect in Chat and send a message: what you write goes out, and the agent sends the earlier messages of that chat along. Recordings and transcripts are not added; text you paste is. Claude Code adds basic details to each request: the chat folder's full path (it normally contains your computer user name), the system version, the date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. A proxy that your traffic goes through (for example a company one) can also read them. Chat can refuse to run, see below. Opening Chat only looks for the agent on this computer | Anthropic, through your own Claude Code and its account |
+
+**When Chat refuses.** Claude Code applies an `env` block (settings it reads as environment
+variables) from some of its own files to every message: it could add web search or send your
+messages to another server. While such a block is there and not empty, or one of the files cannot
+be read or understood, Chat does not connect or send, and says which file it is. There is no way
+to continue anyway. The files are Claude Code's own (`~/.claude.json` and `~/.claude/.config.json`,
+or the same in your `CLAUDE_CONFIG_DIR`; yours to edit) and your company's rules for it (for
+whoever manages those). Only the `env` part is checked, and nothing in it is shown or logged. Chats
+you already have can still be read and deleted. Company rules that a server sends while Claude Code
+is starting, or that sit in the Windows registry or a macOS management profile, cannot be checked.
+A reply that uses anything besides text is stopped and marked as failed.
 
 Settings → Storage & privacy → **Network activity** lists every connection the
 app made in the last 30 days (where, why, what was sent). Speaker detection
