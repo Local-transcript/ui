@@ -12,7 +12,7 @@ export async function say(page: Page, text: string): Promise<void> {
   await expect(log(page).getByText(text, { exact: true })).toBeVisible();
 }
 
-/** No sideways scrolling, and every control of the panel inside the window. */
+/** No sideways scrolling, every control of the panel inside the window, and no text wider than its place. */
 export async function expectFits(page: Page): Promise<void> {
   const cut = await page.evaluate(() => {
     const width = document.documentElement.clientWidth;
@@ -24,10 +24,11 @@ export async function expectFits(page: Page): Promise<void> {
         return r.left < 0 || r.right > width + 0.5 || r.bottom > height + 0.5;
       })
       .map((el) => el.textContent);
+    const wide = [...document.querySelectorAll('#agent-chat p:not(.sr-only)')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent);
     const body = document.querySelector('.chat-body')!;
-    return { out, page: document.documentElement.scrollWidth - width, body: body.scrollWidth - body.clientWidth };
+    return { out, wide, page: document.documentElement.scrollWidth - width, body: body.scrollWidth - body.clientWidth };
   });
-  expect(cut).toEqual({ out: [], page: 0, body: 0 });
+  expect(cut).toEqual({ out: [], wide: [], page: 0, body: 0 });
 }
 
 export const SIZES = [

@@ -8,9 +8,11 @@
 /** Word for word the notice of the real core. */
 export const NOTICE = 'Messages go to Anthropic through your own Claude account. Claude Code adds basic details such as the folder path, system version, date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. Your meetings are not shared.';
 
-/** Stand-ins until the core has its own: contract 1.5 fixes `problem`, not the words. */
-export const BLOCKED_SETTINGS = 'Chat is off: ~/.claude.json has an "env" block, which could give Claude Code more than chat or send your messages to another server. Remove the block, then check again.';
-export const BLOCKED_COMPANY = 'Chat is off: your company\'s rules for Claude Code have an "env" block, which could give it more than chat or send your messages to another server. Ask the people who manage Claude Code at your company.';
+/** Word for word the refusals of the real core, with a long path as people have them. */
+export const blockedSettings = (file: string): string => `Chat is off: ${file} has an \`env\` block, which Claude Code would apply to your messages. Empty or remove \`env\` in that file, then try again.`;
+export const blockedCompany = (file: string): string => `Chat is off: your company's Claude Code rules (${file}) have an \`env\` block, which Claude Code would apply to your messages. Ask whoever manages those rules.`;
+export const BLOCKED_SETTINGS = blockedSettings('/home/alexandra.montgomery-kowalska/Documents/work-profiles/claude-code-settings/.claude.json');
+export const BLOCKED_COMPANY = blockedCompany('/home/alexandra.montgomery-kowalska/Documents/work-profiles/claude-code-settings/remote-settings.json');
 
 type Row = Record<string, unknown>;
 interface Message { id: string; role: 'user' | 'agent'; text: string; at: number; state: 'streaming' | 'done' | 'stopped' | 'failed'; error: string | null }
@@ -126,7 +128,7 @@ export class FakeCore {
       agents: [{
         id: 'claude-code', name: 'Claude Code', found, version: found ? (this.agent === 'too-old' ? '1.0.3' : '2.1.0') : null,
         usable: this.agent === 'ok', problem: this.agent === 'ok' ? null : this.agent, help: this.help(),
-        helpUrl: this.agent.startsWith('blocked') ? null : 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
+        helpUrl: 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
         notice: NOTICE,
       }],
     };

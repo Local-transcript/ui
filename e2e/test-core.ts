@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 /**
@@ -79,7 +79,11 @@ export class TestCore {
   private removed = false;
   /** Started when no core answers, like the desktop shell does. */
   ltcd = LTCD!;
-  private constructor(readonly root: string) {}
+  /** The core's `HOME`: it looks for Claude Code's settings files there. */
+  readonly home: string;
+  private constructor(readonly root: string) {
+    this.home = join(root, 'home', 'alexandra.montgomery-kowalska');
+  }
 
   static async start(): Promise<TestCore> {
     const root = await mkdtemp(join(tmpdir(), 'lt-real-core-'));
@@ -94,6 +98,7 @@ export class TestCore {
     for (const d of ['models', 'legacy-data', 'legacy-config']) await mkdir(join(root, d));
     await writeFile(join(root, 'models', 'ggml-base.bin'), 'fake model');
     const core = new TestCore(root);
+    await mkdir(join(core.home, '.claude'), { recursive: true });
     try {
       await core.call('core.hello');
     } catch (err) {
@@ -119,6 +124,12 @@ export class TestCore {
       spawn(this.ltcd, [], {
         env: {
           ...process.env,
+          // Never this computer's own Claude Code settings either.
+          HOME: this.home,
+          USERPROFILE: this.home,
+          CLAUDE_CONFIG_DIR: undefined,
+          // The sound server's key is found through HOME: without it the core cannot record.
+          PULSE_COOKIE: process.env.PULSE_COOKIE ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'pulse', 'cookie'),
           LTC_SOCKET: socket,
           LTC_DATA_DIR: path('data'),
           LTC_MODELS_DIR: path('models'),
