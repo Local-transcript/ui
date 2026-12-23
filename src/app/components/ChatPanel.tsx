@@ -303,14 +303,7 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
         {s.chatId && !s.chat && !s.error && (
           <p className="chat-status"><span className="spinner" aria-hidden="true" /> Loading the chat…</p>
         )}
-        {messages.length === 0 && (!s.chatId || s.chat) && !agent.usable && <p className="muted">No messages yet.</p>}
-        {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
-          <>
-            <h3>Write to {agent.name}</h3>
-            <p>{agent.notice}{s.status?.actions?.includes('look') && !askLook ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
-          </>
-        )}
-        {/* In the part that scrolls, or it would push "Send" out of a low window; first, so that it never hides a new reply. */}
+        {/* In the part that scrolls, or it would push "Send" out of a low window; first, so that it is seen in a new chat and never hides a new reply. */}
         {askLook && (
           <div className="warn look-permission" role="group" aria-label="Allow look changes">
             <p>{LOOK_NOTICE} The current look and names of saved looks are sent along.</p>
@@ -325,6 +318,13 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
               Allow look changes
             </button>
           </div>
+        )}
+        {messages.length === 0 && (!s.chatId || s.chat) && !agent.usable && <p className="muted">No messages yet.</p>}
+        {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
+          <>
+            <h3>Write to {agent.name}</h3>
+            <p>{agent.notice}{s.status?.actions?.includes('look') && !askLook ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
+          </>
         )}
         {messages.map((m) => (
           <Message key={m.id} role={m.role} text={m.text} state={m.state} error={m.error} actions={m.actions} name={agent.name} />

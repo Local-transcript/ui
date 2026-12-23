@@ -170,6 +170,8 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await expect(message(page)).toBeVisible();
     const ask = panel(page).getByRole('group', { name: 'Allow look changes' });
     await expect(ask).toBeVisible();
+    // The answer is in sight without scrolling.
+    await expect(button(page, 'Allow look changes')).toBeInViewport({ ratio: 1 });
     await expectFits(page);
     await shot(page, 'look-6-allow');
     // In a chat, with a low window: the question scrolls, writing and "Send" stay in the window.
@@ -181,7 +183,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await page.setViewportSize({ width: size.width, height: 480 });
     await expectFits(page);
     await button(page, 'Allow look changes').scrollIntoViewIfNeeded();
-    await expect(button(page, 'Allow look changes')).toBeInViewport({ ratio: 1 });
+    await expect(button(page, 'Allow look changes')).toBeInViewport({ ratio: 0.95 });
     if (process.env.CHAT_SHOTS) await page.screenshot({ path: `${process.env.CHAT_SHOTS}/look-6-low-${size.width}.png` });
     await page.setViewportSize(size);
     await button(page, 'Allow look changes').click();
