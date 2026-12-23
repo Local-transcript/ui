@@ -277,6 +277,19 @@ fn may_repeat(method: &str, error: &str) -> bool {
     }
 }
 
+/// The core's events for the app, on a connection of their own.
+async fn subscribe_events() -> Result<tokio::sync::mpsc::Receiver<Value>, String> {
+    let client = Client::connect(&ltc_protocol::socket_path()).await.map_err(|e| e.to_string())?;
+    client.subscribe(&["look.changed", "agent.action"]).await.map_err(|e| e.message)
+}
+
+/// Keep the newest 128: the app reads them only while its page is alive.
+async fn push_event(queue: &Mutex<VecDeque<Value>>, event: Value) {
+    let mut queue = queue.lock().await;
+    if queue.len() == 128 { queue.pop_front(); }
+    queue.push_back(event);
+}
+
 impl CoreState {
     /// Called once from `lib.rs` setup; the launch plan (which may copy the
     /// core out of an AppImage) is worked out on first use, off the main thread.
@@ -328,21 +341,24 @@ impl CoreState {
 
     async fn start_events(&self) -> Result<(), String> {
         if self.events_started.swap(true, Ordering::SeqCst) { return Ok(()); }
-        let path = ltc_protocol::socket_path();
-        let client = match Client::connect(&path).await {
-            Ok(client) => client,
-            Err(error) => { self.events_started.store(false, Ordering::SeqCst); return Err(error.to_string()); }
-        };
-        let mut events = match client.subscribe(&["look.changed", "agent.action"]).await {
+        let mut events = match subscribe_events().await {
             Ok(events) => events,
-            Err(error) => { self.events_started.store(false, Ordering::SeqCst); return Err(error.message); }
+            Err(error) => { self.events_started.store(false, Ordering::SeqCst); return Err(error); }
         };
         let queue = self.events.clone();
         tauri::async_runtime::spawn(async move {
-            while let Some(event) = events.recv().await {
-                let mut queue = queue.lock().await;
-                if queue.len() == 128 { queue.pop_front(); }
-                queue.push_back(event);
+            loop {
+                while let Some(event) = events.recv().await {
+                    push_event(&queue, event).await;
+                }
+                // The core ended or was restarted. Look for the next one, quietly:
+                // only a call may start it, this never does.
+                events = loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if let Ok(events) = subscribe_events().await { break events; }
+                };
+                // Changes in between were missed: have the app read the look again.
+                push_event(&queue, serde_json::json!({ "type": "look.changed" })).await;
             }
         });
         Ok(())
