@@ -3,10 +3,12 @@
  * place that calls `agent.*`. The core finds the agent, runs it, keeps the
  * chats and writes the network log; the app shows what it answers.
  *
- * Only `send` puts anything online. Nothing here runs before the Chat panel
- * is opened (`src/app/agent-chat.ts`).
+ * Only `send` puts anything online. Nothing here runs before the Chat panel or
+ * Settings, Chat is opened (`src/app/agent-chat.ts`).
  */
 import { coreCall, NoAnswer, within } from './core';
+
+export { isOldCore } from './core';
 
 /** Event name stays here with the only agent protocol calls. */
 export const AGENT_ACTION_EVENT = 'agent.action';
@@ -101,11 +103,6 @@ export function errorText(err: unknown): string {
 /** Settings keep this agent from running. Its chats can still be read and deleted. */
 export function isBlocked(agent: AgentInfo): boolean {
   return agent.problem === 'blocked-settings' || agent.problem === 'blocked-company';
-}
-
-/** A core from before `agent.*`. */
-export function isOldCore(err: unknown): boolean {
-  return /^unknown method/i.test(errorText(err));
 }
 
 /** The core may have done the call, or not: it never answered, or stopped in the middle. */

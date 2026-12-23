@@ -7,7 +7,7 @@
  * standard one.
  */
 import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, mix, readablePair, textOn, type Appearance } from './theme';
-import { coreCall } from '../platform/core';
+import { coreCall, isOldCore, tryAgain, within as inTime } from '../platform/core';
 
 export const STANDARD_COLOURS = {
   page: '#ffffff', // behind everything
@@ -355,13 +355,13 @@ let drawn: string[] = [];
  * Draw the app in this look. `converted` = made from the older setting, where
  * "dots off" always left the dots of title bars, tool heads and the desk.
  */
-export function applyLook(look: Look, converted = false, root: HTMLElement = document.documentElement): void {
+export function applyLook(look: Look, converted = false, root: HTMLElement = document.documentElement, leaveCopy = false): void {
   const { vars, classes } = lookStyle(look);
   for (const name of drawn) if (!(name in vars)) root.style.removeProperty(name);
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
   drawn = Object.keys(vars);
   for (const name of CLASSES) root.classList.toggle(name, classes.includes(name) && !(converted && name === 'no-dots'));
-  keepCopy(converted ? null : look);
+  if (!leaveCopy) keepCopy(converted ? null : look);
   const next = converted ? null : look;
   if (JSON.stringify(next) === JSON.stringify(active)) return;
   active = next;
@@ -391,19 +391,44 @@ export function applyFirstLook(): void {
   if (copy) applyLook(copy);
 }
 
-/** Load the core-owned look before first paint. Older cores keep today's setting. */
-export async function loadAndApplyLook(legacy: Appearance, coreAvailable: boolean): Promise<boolean> {
-  if (!coreAvailable) {
+/** A look read at the start or after an event may not hang for ever. */
+const READ_MS = 10_000;
+let trying = false;
+
+/** Read the core's look and draw it. False: this core has no looks, so the older setting is drawn. */
+async function drawCoreLook(legacy: Appearance): Promise<boolean> {
+  try {
+    applyLook(readLook((await inTime(READ_MS, lookApi.get())).look));
+    return true;
+  } catch (err) {
+    if (!isOldCore(err)) throw err;
     applyLook(fromAppearance(legacy), true);
     return false;
   }
+}
+
+/** After a failed read: try again with growing pauses. What is on screen stays until then. */
+export function readLookAgain(legacy: Appearance): void {
+  if (trying) return;
+  trying = true;
+  void tryAgain(async () => {
+    if (await drawCoreLook(legacy)) window.dispatchEvent(new Event(LOOK_CHANGED));
+  }).finally(() => { trying = false; });
+}
+
+/** Load the core-owned look before first paint. Older cores keep today's setting. */
+export async function loadAndApplyLook(legacy: Appearance, coreAvailable: boolean): Promise<boolean> {
+  // No core this time says nothing about its looks: the copy for the next start stays.
+  if (!coreAvailable) {
+    applyLook(fromAppearance(legacy), true, undefined, true);
+    return false;
+  }
   try {
-    const result = await coreCall<{ look: Look }>('look.get');
-    applyLook(readLook(result.look));
-    return true;
+    return await drawCoreLook(legacy);
   } catch {
-    // A compatible chat core may predate look actions. Preserve its old UI.
-    applyLook(fromAppearance(legacy), true);
+    // The copy of last time is on screen already; without one, the older setting.
+    if (!active) applyLook(fromAppearance(legacy), true);
+    readLookAgain(legacy);
     return false;
   }
 }

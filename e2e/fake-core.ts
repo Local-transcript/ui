@@ -129,6 +129,7 @@ export class FakeCore {
     if (this.gone && method.startsWith('agent.')) throw this.goneText;
     if (this.old && method.startsWith('agent.')) throw `Unknown method: ${method}`;
     if (method.startsWith('look.') && this.lookState) return structuredClone(this.look(method, params));
+    if (method.startsWith('look.') && !this.answers.has(method)) throw `Unknown method: ${method}`;
     if (this.answers.has(method)) return structuredClone(this.answers.get(method));
     // A copy, as over a socket: nothing the app holds changes by itself.
     return structuredClone((await this.answer(method, params)) ?? null);

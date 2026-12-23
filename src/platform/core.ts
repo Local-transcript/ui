@@ -28,6 +28,8 @@ function internals(): TauriInternals | null {
 }
 
 let coreMode = false;
+/** Look changes from before the subscription were not reported: the next poll asks for the look once. */
+let lookUnread = false;
 
 /** True when the core does the work (decided by `detectCore`). */
 export function isCoreApp(): boolean {
@@ -39,18 +41,43 @@ export function setCoreMode(on: boolean): void {
   coreMode = on;
 }
 
+/** A core from before this method. */
+export function isOldCore(err: unknown): boolean {
+  return /^unknown method/i.test(err instanceof Error ? err.message : String(err));
+}
+
+/** Pauses before each new try of a call that failed at the start. After the last one the app stops trying. */
+export const TRY_AGAIN_MS = [1_000, 2_000, 5_000, 15_000, 30_000, 60_000];
+
+/** Repeat a failed call until it works. A core that does not know the call is not asked again. */
+export async function tryAgain(call: () => Promise<unknown>): Promise<void> {
+  for (const pause of TRY_AGAIN_MS) {
+    await new Promise((r) => setTimeout(r, pause));
+    try {
+      await call();
+      return;
+    } catch (err) {
+      if (isOldCore(err)) return;
+    }
+  }
+}
+
 /** Subscribe through the shell's second connection, separate from request calls. */
 export async function startCoreEvents(): Promise<void> {
   const t = internals();
   if (!t) return;
   await t.invoke<void>('core_events_start');
+  lookUnread = true;
 }
 
 /** Read queued core events from the shell's local event bridge. */
 export async function pollCoreEvents(): Promise<Array<{ type?: string; rev?: number }>> {
   const t = internals();
   if (!t) return [];
-  return t.invoke<Array<{ type?: string; rev?: number }>>('core_events_poll');
+  const events = await t.invoke<Array<{ type?: string; rev?: number }>>('core_events_poll');
+  if (!lookUnread) return events;
+  lookUnread = false;
+  return [...(events ?? []), { type: 'look.changed' }];
 }
 
 /** Ask the shell for the core once; starts it when needed (the shell does). */
@@ -60,7 +87,7 @@ export async function detectCore(): Promise<boolean> {
   try {
     const hello = await t.invoke<{ name?: string }>('core_call', { method: 'core.hello', params: {} });
     coreMode = hello?.name === 'local-transcript-core';
-    if (coreMode) void startCoreEvents().catch(() => undefined);
+    if (coreMode) void startCoreEvents().catch((err) => (isOldCore(err) ? undefined : tryAgain(startCoreEvents)));
   } catch {
     coreMode = false;
   }

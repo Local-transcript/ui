@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { lookCore } from '../../e2e/look-screens';
 import { DEFAULT_APPEARANCE, PRESETS, contrast, themeVars } from './theme';
-import { NIGHT_LOOK, STANDARD_LOOK, checkedCopy, fromAppearance, lookStyle, readLook, readable, withChanges } from './look';
+import { NIGHT_LOOK, STANDARD_LOOK, activeLook, applyFirstLook, applyLook, checkedCopy, fromAppearance, loadAndApplyLook, lookStyle, readLook, readable, withChanges } from './look';
 
 describe('look data', () => {
   it('fills missing or malformed fields from format 1 defaults', () => {
@@ -87,5 +88,74 @@ describe('the copy for the first picture', () => {
   it('judges converted presets like the core: weak placeholder text on the warning box', () => {
     const readableNames = PRESETS.filter((p) => readable(fromAppearance({ ...DEFAULT_APPEARANCE, brand: p.brand, accent: p.accent }))).map((p) => p.name);
     expect(readableNames).toEqual(['Halftone']);
+  });
+});
+
+it('the REC lamp stays visible when the accent is the colour of the title bar', () => {
+  for (const look of [STANDARD_LOOK, NIGHT_LOOK]) {
+    const { bar, onBar, accent } = look.colors;
+    expect(lookStyle(withChanges(look, { colors: { accent: bar } })).vars['--record-lamp']).toBe(onBar);
+    expect(lookStyle(look).vars['--record-lamp']).toBe(contrast(accent, bar) >= 3 ? accent : onBar);
+  }
+});
+
+describe('the first read of the look fails', () => {
+  let core: ReturnType<typeof lookCore>;
+  const kept = new Map<string, string>();
+  let count = 0;
+  const reads = () => count;
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    core = lookCore();
+    count = 0;
+    kept.clear();
+    kept.set('look-copy', JSON.stringify(NIGHT_LOOK));
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+    vi.stubGlobal('document', { documentElement: { style: { setProperty: () => undefined, removeProperty: () => undefined }, classList: { toggle: () => undefined } } });
+    vi.stubGlobal('window', { dispatchEvent: () => true, __TAURI_INTERNALS__: { invoke: (_: string, a: { method: string; params: Record<string, unknown> }) => { if (a.method === 'look.get') count++; return core.call(a.method, a.params); } } });
+    applyFirstLook();
+  });
+  afterEach(async () => {
+    await pass(600_000); // no try is left for the next test
+    applyLook(STANDARD_LOOK, true);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('for a passing reason: the look of last time and its copy stay, and the core is asked again', async () => {
+    core.lookState = { ...core.lookState!, look: { ...STANDARD_LOOK } };
+    core.failNext.set('look.get', 'The connection to the core is closed.');
+    await loadAndApplyLook(DEFAULT_APPEARANCE, true);
+    expect([activeLook(), JSON.parse(kept.get('look-copy')!)]).toEqual([NIGHT_LOOK, NIGHT_LOOK]);
+    await pass(1_000);
+    expect([activeLook(), JSON.parse(kept.get('look-copy')!)]).toEqual([STANDARD_LOOK, STANDARD_LOOK]);
+    await pass(600_000);
+    expect(reads()).toBe(2);
+  });
+
+  it('again and again: slower and slower, then no more; the copy stays', async () => {
+    const call = core.call.bind(core);
+    core.call = async (method, params) => { await call(method, params); throw 'The connection to the core is closed.'; };
+    await loadAndApplyLook(DEFAULT_APPEARANCE, true);
+    await pass(10_000);
+    expect(reads()).toBe(4);
+    await pass(3_600_000);
+    expect(reads()).toBe(7);
+    expect([activeLook(), JSON.parse(kept.get('look-copy')!)]).toEqual([NIGHT_LOOK, NIGHT_LOOK]);
+  });
+
+  it('because the core has no looks: the older setting, no copy, and it is not asked again', async () => {
+    core.lookState = null;
+    await loadAndApplyLook(DEFAULT_APPEARANCE, true);
+    expect([activeLook(), kept.has('look-copy')]).toEqual([null, false]);
+    await pass(600_000);
+    expect(reads()).toBe(1);
+  });
+
+  it('no core this time: the older setting is drawn, the copy stays for the next start', async () => {
+    await loadAndApplyLook(DEFAULT_APPEARANCE, false);
+    expect([activeLook(), JSON.parse(kept.get('look-copy')!)]).toEqual([null, NIGHT_LOOK]);
   });
 });

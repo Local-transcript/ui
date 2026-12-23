@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { detectCore, isCoreApp, setCoreMode } from './core';
+import { detectCore, isCoreApp, pollCoreEvents, setCoreMode } from './core';
 import { invokeDesktop, invokeDesktopRaw } from './desktop';
 
 type Invoke = (cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }) => Promise<unknown>;
@@ -74,5 +74,47 @@ describe('core mode', () => {
     expect(sent).toBe(body);
     expect(opts?.headers?.['x-method']).toBe('audio.decode');
     expect(JSON.parse(decodeURIComponent(opts!.headers!['x-params']!))).toEqual({ rate: 24000 });
+  });
+});
+
+describe('the subscription to core events', () => {
+  let starts: number;
+  let fail: string | null;
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+  const begin = async (failure: string | null) => {
+    vi.useFakeTimers();
+    [starts, fail] = [0, failure];
+    shell(async (cmd) => {
+      if (cmd === 'core_events_start') { starts++; if (fail) throw fail; return undefined; }
+      return cmd === 'core_events_poll' ? [] : { name: 'local-transcript-core' };
+    });
+    await pollCoreEvents(); // nothing left from an earlier test
+    await detectCore();
+    await pass(0);
+  };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('is tried again after a passing failure, and then the look is read once: changes in between were missed', async () => {
+    await begin('The connection to the core is closed.');
+    expect([starts, await pollCoreEvents()]).toEqual([1, []]);
+    fail = null;
+    await pass(1_000);
+    expect([starts, await pollCoreEvents(), await pollCoreEvents()]).toEqual([2, [{ type: 'look.changed' }], []]);
+    await pass(600_000);
+    expect(starts).toBe(2);
+  });
+
+  it('is not tried in a fast loop, and not for ever', async () => {
+    await begin('The connection to the core is closed.');
+    await pass(10_000);
+    expect(starts).toBe(4);
+    await pass(3_600_000);
+    expect(starts).toBe(7);
+  });
+
+  it('is not asked for again from a core that has no events', async () => {
+    await begin('Unknown method: core.subscribe');
+    await pass(600_000);
+    expect(starts).toBe(1);
   });
 });
