@@ -77,7 +77,7 @@ export function LookSettings(): React.JSX.Element | null {
   return (
     <section className="card look-settings" aria-label="Look">
       <strong>Look</strong>
-      <p className="muted small">Choose a look for every screen. Your current look is saved on this computer.</p>
+      <p className="muted small">Choose a look for every screen. Your current look is saved on this computer. Press Ctrl+Shift+L to return to Standard.</p>
       <div className="look-list" role="list" aria-label="Saved looks">
         {entries.map((entry) => {
           const active = state?.id === entry.id;

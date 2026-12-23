@@ -15,3 +15,10 @@ test('save a named look and switch between it and Standard while disconnected', 
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
   await expect(page.getByText('Company is in use.')).toBeVisible();
 });
+
+test('Ctrl+Shift+L restores Standard from any screen', async ({ page }) => {
+  await show(page, { name: 'Home', path: '/#/' });
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await page.keyboard.press('Control+Shift+L');
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+});

@@ -99,6 +99,16 @@ export async function updateAppearance(patch: Partial<Appearance>, current: Appe
   return next;
 }
 
+/** Restore the core's canonical standard look; keep the local legacy fallback. */
+export async function restoreStandardLook(): Promise<void> {
+  try {
+    const state = await lookApi.use('standard');
+    applyLook(readLook(state.look));
+  } catch {
+    applyLook(STANDARD_LOOK);
+  }
+}
+
 /** Part of a look, as sent to change it. */
 export type LookChanges = Partial<Omit<Look, 'format' | 'colors' | 'shadow' | 'fonts'>> & {
   colors?: Partial<Look['colors']>;

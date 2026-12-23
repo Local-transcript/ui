@@ -16,6 +16,7 @@ import { remindToRecord, usePrefsVersion } from './preferences';
 import { useUpcoming } from './upcoming';
 import { agentChat } from './agent-chat';
 import { ChatPanel } from './components/ChatPanel.tsx';
+import { restoreStandardLook } from './look';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
 export function Keys({ binding }: { binding: string }): React.JSX.Element {
@@ -44,6 +45,11 @@ function Shell(): React.JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = isTypingTarget(e.target);
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l' && !e.altKey && !e.metaKey && !typing) {
+        e.preventDefault();
+        void restoreStandardLook();
+        return;
+      }
       if (matches(e, keys.record)) {
         e.preventDefault();
         if (live) go({ name: 'active' });
