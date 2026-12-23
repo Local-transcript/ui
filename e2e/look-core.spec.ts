@@ -174,13 +174,17 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await expect(button(page, 'Allow look changes')).toBeInViewport({ ratio: 1 });
     await expectFits(page);
     await shot(page, 'look-6-allow');
-    // In a chat, with a low window: the question scrolls, writing and "Send" stay in the window.
+    // In a chat, with a low window: a line asks, its button opens the text; writing and "Send" stay in the window.
     await message(page).fill('hello');
     await message(page).press('Enter');
     await expect(log(page)).toContainText('in pieces.');
     await expect(button(page, /Stop$/)).toHaveCount(0);
     const size = page.viewportSize()!;
     await page.setViewportSize({ width: size.width, height: 480 });
+    await expectFits(page);
+    await expect(ask).toHaveCount(0);
+    await button(page, 'Read more').click();
+    await expect(ask).toBeFocused();
     await expectFits(page);
     await button(page, 'Allow look changes').scrollIntoViewIfNeeded();
     await expect(button(page, 'Allow look changes')).toBeInViewport({ ratio: 0.95 });

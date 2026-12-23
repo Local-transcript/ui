@@ -248,22 +248,56 @@ function ChatList({ s, onOpen }: { s: ChatState; onOpen: () => void }): React.JS
 
 function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; askLook: boolean }): React.JSX.Element {
   const log = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const permission = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  const size = useRef('');
+  const place = useRef<Place | null>(null);
   const messages = s.chat?.messages ?? [];
   const last = messages[messages.length - 1];
   // Not while the core cannot be reached: the error says so.
   const running = s.lost ? null : s.running;
   const writing = running !== null && running === s.chatId;
 
+  // Above the messages of a chat nobody would find the look question: there a
+  // line that stays in sight asks, and this is the chat in which its text was opened.
+  const [asking, setAsking] = useState<string | null>(null);
+  const reading = askLook && messages.length > 0 && asking === s.chatId;
+
   // Follow the reply, unless the user scrolled up to read.
+  // A new chat starts with the notice: read it from the top.
+  const follow = (): void => {
+    const el = log.current;
+    if (!el) return;
+    if (atEnd.current && content.current?.querySelector('.chat-msg')) el.scrollTop = el.scrollHeight;
+    size.current = sizeOf(el);
+  };
   useEffect(() => {
     atEnd.current = true;
   }, [s.chatId]);
+  useEffect(follow, [s.chat, writing]);
+  // Also when the text or its place gets another size: a look, a font that
+  // loads late, the window, a line above the message field.
   useEffect(() => {
-    // A new chat starts with the notice: read it from the top.
-    if (messages.length && atEnd.current && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [s.chat, writing]);
+    const observer = new ResizeObserver(() => {
+      const el = log.current!;
+      if (!atEnd.current && place.current) returnTo(el, place.current);
+      follow();
+      place.current = placeIn(el);
+    });
+    observer.observe(log.current!);
+    observer.observe(content.current!);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    atEnd.current = !reading;
+    if (reading) {
+      log.current!.scrollTop = 0;
+      place.current = null;
+      permission.current?.focus({ preventScroll: true });
+    } else follow();
+  }, [reading]);
 
   // A growing reply read aloud word by word is noise: say that it started,
   // then read it once when it is complete.
@@ -281,12 +315,21 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
   const send = (): void => {
     if (!agent.usable || !s.draft.trim() || s.running || s.sending || s.disconnecting) return;
     atEnd.current = true;
+    setAsking(null);
     field.current?.focus();
     void agentChat.send();
   };
 
   return (
     <>
+      {askLook && messages.length > 0 && (
+        <div className="chat-ask" role="group" aria-label="Look changes">
+          <span className="grow">Let {agent.name} change the look?</span>
+          <button type="button" className="btn btn-sm" aria-expanded={reading} onClick={() => setAsking(reading ? null : s.chatId)}>
+            {reading ? 'Later' : 'Read more'}
+          </button>
+        </div>
+      )}
       <div
         ref={log}
         className="chat-body"
@@ -296,39 +339,44 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
         tabIndex={0}
         onScroll={(e) => {
           const el = e.currentTarget;
+          // After a change of size this is not the user: the observer keeps the place.
+          if (size.current !== sizeOf(el)) return;
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          place.current = placeIn(el);
         }}
       >
-        {s.note && <p className="warn" role="status">{s.note}</p>}
-        {s.chatId && !s.chat && !s.error && (
-          <p className="chat-status"><span className="spinner" aria-hidden="true" /> Loading the chat…</p>
-        )}
-        {/* In the part that scrolls, or it would push "Send" out of a low window; first, so that it is seen in a new chat and never hides a new reply. */}
-        {askLook && (
-          <div className="warn look-permission" role="group" aria-label="Allow look changes">
-            <p>{LOOK_NOTICE} The current look and names of saved looks are sent along.</p>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => {
-                field.current?.focus();
-                void agentChat.allowLookChanges();
-              }}
-            >
-              Allow look changes
-            </button>
-          </div>
-        )}
-        {messages.length === 0 && (!s.chatId || s.chat) && !agent.usable && <p className="muted">No messages yet.</p>}
-        {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
-          <>
-            <h3>Write to {agent.name}</h3>
-            <p>{agent.notice}{s.status?.actions?.includes('look') && !askLook ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
-          </>
-        )}
-        {messages.map((m) => (
-          <Message key={m.id} role={m.role} text={m.text} state={m.state} error={m.error} actions={m.actions} name={agent.name} />
-        ))}
+        <div ref={content} className="chat-content">
+          {s.note && <p className="warn" role="status">{s.note}</p>}
+          {s.chatId && !s.chat && !s.error && (
+            <p className="chat-status"><span className="spinner" aria-hidden="true" /> Loading the chat…</p>
+          )}
+          {/* In the part that scrolls, or it would push "Send" out of a low window; first, so that it is seen in a new chat. */}
+          {askLook && (messages.length === 0 || reading) && (
+            <div ref={permission} tabIndex={-1} className="warn look-permission" role="group" aria-label="Allow look changes">
+              <p>{LOOK_NOTICE} The current look and names of saved looks are sent along.</p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  field.current?.focus();
+                  void agentChat.allowLookChanges();
+                }}
+              >
+                Allow look changes
+              </button>
+            </div>
+          )}
+          {messages.length === 0 && (!s.chatId || s.chat) && !agent.usable && <p className="muted">No messages yet.</p>}
+          {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
+            <>
+              <h3>Write to {agent.name}</h3>
+              <p>{agent.notice}{s.status?.actions?.includes('look') && !askLook ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
+            </>
+          )}
+          {messages.map((m) => (
+            <Message key={m.id} role={m.role} text={m.text} state={m.state} error={m.error} actions={m.actions} name={agent.name} />
+          ))}
+        </div>
       </div>
       <p className="sr-only" role="status">{said}</p>
       <div className="chat-foot">
@@ -407,6 +455,25 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
       </div>
     </>
   );
+}
+
+/** Changes when the messages or their place get another size. */
+const sizeOf = (el: HTMLElement): string => `${el.scrollHeight} ${el.clientHeight}`;
+
+/** What somebody who scrolled up reads: the message at the upper edge, and how much of it is above. */
+type Place = { message: Element; above: number; text: string | null };
+function placeIn(el: HTMLElement): Place | null {
+  const top = el.getBoundingClientRect().top;
+  const message = el.scrollTop > 0 && [...el.querySelectorAll('.chat-msg')].find((m) => m.getBoundingClientRect().bottom > top);
+  if (!message) return null;
+  const box = message.getBoundingClientRect();
+  return { message, above: (top - box.top) / box.height, text: message.textContent };
+}
+function returnTo(el: HTMLElement, { message, above, text }: Place): void {
+  // A reply that grows below what is read moves nothing.
+  if (!message.isConnected || message.textContent !== text) return;
+  const box = message.getBoundingClientRect();
+  el.scrollTop += box.top + above * box.height - el.getBoundingClientRect().top;
 }
 
 function stateText(m: Pick<ChatMessage, 'state' | 'error'>): string {

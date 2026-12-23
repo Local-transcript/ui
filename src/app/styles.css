@@ -1234,10 +1234,15 @@ details.tier-card[open] > summary .muted { color: var(--on-brand); }
   margin: 0 calc(-1 * var(--space-xl)); padding: var(--space-sm) var(--space-md) var(--space-sm) var(--space-xl);
   border-bottom: var(--rule-line); background: var(--panel);
 }
+.chat-ask {
+  flex: none; display: flex; align-items: center; gap: var(--space-sm); font-size: var(--fs-label);
+  margin: 0 calc(-1 * var(--space-xl)); padding: var(--space-xs) var(--space-md) var(--space-xs) var(--space-xl);
+  border-bottom: var(--rule-line);
+}
 .chat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-label); }
 .chat-body { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--space-xl)); padding: var(--space-lg) var(--space-xl); }
 .chat-body:focus-visible { outline-offset: -3px; }
-.chat-body > :first-child { margin-top: 0; }
+.chat-body > :first-child, .chat-content > :first-child { margin-top: 0; }
 .chat-body p { overflow-wrap: anywhere; }
 .chat-agent { border-top: var(--rule-line); padding-top: var(--space-lg); }
 .chat-status { display: flex; align-items: center; gap: var(--space-sm); margin: 0; font-size: var(--fs-body-sm); overflow-wrap: anywhere; }

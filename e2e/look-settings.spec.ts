@@ -39,6 +39,8 @@ test('an already connected person must allow look changes once', async ({ page }
   core.connected = true;
   core.lookSwitch = null;
   await nav(page, 'Chat').click();
+  // A chat with messages: a line asks, and its button opens the text.
+  await panel(page).getByRole('button', { name: 'Read more' }).click();
   await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toBeVisible();
   await panel(page).getByRole('button', { name: 'Allow look changes' }).click();
   await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(0);
@@ -53,7 +55,7 @@ for (const works of [true, false]) test(`Connect with the look notice ${works ? 
   await expect(panel(page).getByText('The current look and names of saved looks are sent along.')).toBeVisible();
   await panel(page).getByRole('button', { name: /^Connect/ }).click();
   await expect(panel(page).getByRole('textbox', { name: 'Message' })).toBeVisible();
-  await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(works ? 0 : 1);
+  await expect(panel(page).getByRole('group', { name: 'Look changes', exact: true })).toHaveCount(works ? 0 : 1);
   await expect(panel(page).getByRole('alert')).toHaveCount(0);
   expect(core.count('agent.setSwitch')).toBe(1);
 });
