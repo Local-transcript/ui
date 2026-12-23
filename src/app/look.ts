@@ -6,8 +6,8 @@
  * values on <html>. Reading is tolerant: a missing or unknown value is the
  * standard one.
  */
-import { DEFAULT_APPEARANCE, blend, contrast, isHex, mix, readablePair, saveAppearance, textOn, type Appearance } from './theme';
-import { coreCall, isCoreApp } from '../platform/core';
+import { DEFAULT_APPEARANCE, blend, contrast, isHex, mix, readablePair, textOn, type Appearance } from './theme';
+import { coreCall } from '../platform/core';
 
 export const STANDARD_COLOURS = {
   page: '#ffffff', // behind everything
@@ -78,50 +78,14 @@ export const lookApi = {
   undo: (change?: number) => coreCall<LookState>('look.undo', change === undefined ? {} : { change }),
 };
 
-/** Keep the existing five appearance controls editing the active core look. */
-export async function updateAppearance(patch: Partial<Appearance>, current: Appearance): Promise<Appearance> {
-  const next = { ...current, ...patch };
-  const changes: LookChanges = {
-    colors: {}, shadow: {},
-    dots: next.halftone, motion: next.motion,
-  };
-  if (patch.brand !== undefined) {
-    const brand = next.brand.toLowerCase();
-    changes.colors = {
-      ...changes.colors, brand, barMark: brand,
-      dots: mix(brand, 0, 0.38), wash: mix(brand, 255, 0.9), onBrand: textOn(brand).color,
-    };
-  }
-  if (patch.accent !== undefined) changes.colors = { ...changes.colors, accent: next.accent.toLowerCase(), onAccent: textOn(next.accent).color };
-  if (patch.depth !== undefined) changes.shadow = { depth: next.depth };
-  try {
-    const updated = await lookApi.set(changes);
-    // Older desktop builds can answer an unknown route with null rather than
-    // an error. Keep their five local appearance controls working.
-    if (!updated?.look) {
-      saveAppearance(next);
-      applyLook(fromAppearance(next), true);
-      return next;
-    }
-    saveAppearance(next);
-    applyLook(readLook(updated.look));
-  } catch (error) {
-    // Older cores still use the appearance setting, so retain that path.
-    if (!isCoreApp() || String(error).includes('Not running in the desktop app') || /unknown method.*look\.set/i.test(String(error))) {
-      saveAppearance(next);
-      applyLook(fromAppearance(next), true);
-    } else throw error;
-  }
-  return next;
-}
-
 /** Restore the core's canonical standard look; keep the local legacy fallback. */
 export async function restoreStandardLook(): Promise<void> {
   try {
     const state = await lookApi.use('standard');
     applyLook(readLook(state.look));
   } catch {
-    applyLook(STANDARD_LOOK);
+    // Drawn all the same; a core without looks must not seem to have one.
+    applyLook(STANDARD_LOOK, active === null);
   }
 }
 
@@ -356,6 +320,16 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
   return { vars, classes };
 }
 
+let active: Look | null = null;
+const watchers = new Set<() => void>();
+
+/** The look on screen; null while the core has no looks (or has not said so yet). */
+export const activeLook = (): Look | null => active;
+export function watchLook(changed: () => void): () => void {
+  watchers.add(changed);
+  return () => watchers.delete(changed);
+}
+
 const CLASSES = ['noht', 'no-dots', 'still', 'no-caps', 'no-jump', 'rounded', 'quiet-bar', 'own-colours'];
 let drawn: string[] = [];
 
@@ -370,6 +344,10 @@ export function applyLook(look: Look, converted = false, root: HTMLElement = doc
   drawn = Object.keys(vars);
   for (const name of CLASSES) root.classList.toggle(name, classes.includes(name) && !(converted && name === 'no-dots'));
   keepCopy(converted ? null : look);
+  const next = converted ? null : look;
+  if (JSON.stringify(next) === JSON.stringify(active)) return;
+  active = next;
+  watchers.forEach((changed) => changed());
 }
 
 const COPY = 'look-copy';

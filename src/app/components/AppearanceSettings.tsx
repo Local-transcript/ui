@@ -1,32 +1,32 @@
 import { useState } from 'react';
+import { useAppearance } from '../appearance';
+import { restoreStandardLook } from '../look';
 import {
   ACCENT_SWATCHES,
   BRAND_SWATCHES,
   DEFAULT_APPEARANCE,
   PRESETS,
+  contrast,
+  contrastLabel,
   isHex,
-  loadAppearance,
   textOn,
-  type Appearance,
 } from '../theme';
-import { updateAppearance } from '../look';
 
 /** Settings → Appearance: brand + accent colour, shadow depth, halftone, motion. */
 export function AppearanceSettings(): React.JSX.Element {
-  const [look, setLook] = useState<Appearance>(loadAppearance);
-  const [error, setError] = useState('');
-  const update = (patch: Partial<Appearance>): void => {
-    const next = { ...look, ...patch };
-    setLook(next);
-    setError('');
-    void updateAppearance(patch, look).catch((reason: unknown) => { setLook(look); setError(String(reason)); });
-  };
-  const onAccent = textOn(look.accent);
+  const { shown: look, active, error, change: update } = useAppearance();
+  const best = textOn(look.accent);
+  // The text colour of the look itself, once its accent is the one shown.
+  const onAccent = active && active.colors.accent === look.accent
+    ? { color: active.colors.onAccent, ratio: contrast(active.colors.onAccent, look.accent) }
+    : best;
+  const textName = { '#000000': 'black', '#ffffff': 'white' }[onAccent.color] ?? onAccent.color;
 
   return (
     <>
       {error && <p className="error" role="alert">{error}</p>}
-      <section className="card" aria-label="Presets">
+      {/* With looks, the same colours are in the Look list above. */}
+      {!active && <section className="card" aria-label="Presets">
         <strong>Presets</strong>
         <div className="preset-grid">
           {PRESETS.map((p) => (
@@ -43,13 +43,13 @@ export function AppearanceSettings(): React.JSX.Element {
             </button>
           ))}
         </div>
-      </section>
+      </section>}
 
       <section className="card" aria-label="Colours">
         <strong>Colours</strong>
         <ColourPicker
           label="Brand colour"
-          hint="Page heads, open and hovered rows. Text on it stays black."
+          hint={`Page heads, open and hovered rows. ${active ? 'The rest of the look stays as it is.' : 'Text on it stays black.'}`}
           value={look.brand}
           swatches={BRAND_SWATCHES}
           onChange={(brand) => update({ brand })}
@@ -62,8 +62,8 @@ export function AppearanceSettings(): React.JSX.Element {
           onChange={(accent) => update({ accent })}
         />
         <p className="muted small mt-2 mb-0" role="status">
-          {onAccent.ratio >= 4.5 ? '[x]' : '[!]'} Text on the accent is {onAccent.color === '#000000' ? 'black' : 'white'} ·
-          contrast {onAccent.ratio.toFixed(1)}:1{onAccent.ratio >= 4.5 ? ' · passes AA' : ' · below AA, pick a stronger accent'}
+          {onAccent.ratio >= 4.5 ? '[x]' : '[!]'} Text on the accent is {textName} ·
+          contrast {active ? contrastLabel(onAccent.ratio) : onAccent.ratio.toFixed(1)}:1{onAccent.ratio >= 4.5 ? ' · passes AA' : ' · below AA, pick a stronger accent'}
         </p>
       </section>
 
@@ -83,7 +83,7 @@ export function AppearanceSettings(): React.JSX.Element {
           onChange={(e) => update({ depth: Number(e.target.value) })}
         />
         <div className="muted small">
-          {look.depth === 0 ? 'Flat: no offset shadows.' : `${look.depth}× the standard hard shadow.`}
+          {look.depth === 0 ? active ? 'Flat: no shadows.' : 'Flat: no offset shadows.' : `${look.depth}× the standard ${active && active.shadow.kind !== 'hard' ? '' : 'hard '}shadow.`}
         </div>
         <label className="check-row">
           <input type="checkbox" checked={look.halftone} onChange={(e) => update({ halftone: e.target.checked })} />
@@ -94,8 +94,8 @@ export function AppearanceSettings(): React.JSX.Element {
           Motion (blinking REC lamp, button press)
         </label>
         <div className="btn-row">
-          <button type="button" className="btn" onClick={() => update({ ...DEFAULT_APPEARANCE })}>
-            Reset to Halftone
+          <button type="button" className="btn" onClick={() => (active ? void restoreStandardLook() : update({ ...DEFAULT_APPEARANCE }))}>
+            {active ? 'Reset to the standard look' : 'Reset to Halftone'}
           </button>
         </div>
       </section>

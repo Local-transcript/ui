@@ -32,13 +32,13 @@ const MODELS = [['tiny', 78, true], ['base', 148, true], ['small', 488, false], 
 
 export function lookCore(): FakeCore {
   const core = new FakeCore();
-  core.lookState = { look: NIGHT_LOOK, name: 'Night', id: 'night', rev: 1 };
+  core.lookState = { look: { ...NIGHT_LOOK }, name: 'Night', id: 'night', rev: 1 };
   core.lookEntries = [
-    { id: 'standard', name: 'Standard look', readyMade: true, look: STANDARD_LOOK },
-    { id: 'night', name: 'Night', readyMade: true, look: NIGHT_LOOK },
+    { id: 'standard', name: 'Standard look', readyMade: true, look: { ...STANDARD_LOOK } },
+    { id: 'night', name: 'Night', readyMade: true, look: { ...NIGHT_LOOK } },
     ...PRESETS.slice(1).map((preset) => ({
       id: preset.name.toLowerCase(), name: preset.name, readyMade: true,
-      look: fromAppearance({ brand: preset.brand, accent: preset.accent, depth: 1, halftone: true, motion: true }),
+      look: { ...fromAppearance({ brand: preset.brand, accent: preset.accent, depth: 1, halftone: true, motion: true }) },
     })),
   ];
   MEETINGS.forEach(([title, ago, seconds, status, mode], i) => {

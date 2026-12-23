@@ -1,26 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Popover } from './Popover.tsx';
-import { ACCENT_SWATCHES, BRAND_SWATCHES, loadAppearance, type Appearance } from '../theme';
-import { updateAppearance } from '../look';
+import { ACCENT_SWATCHES, BRAND_SWATCHES } from '../theme';
+import { useAppearance } from '../appearance';
 import { useApp } from '../store.tsx';
 
 /** Nav window "Theme" cell: brand + accent swatches, and a link to Appearance. */
 export function ThemeQuick(): React.JSX.Element {
   const { go } = useApp();
   const [open, setOpen] = useState(false);
-  const [look, setLook] = useState<Appearance>(loadAppearance);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (open) setLook(loadAppearance());
-  }, [open]);
-
-  const pick = (patch: Partial<Appearance>) => {
-    const next = { ...look, ...patch };
-    setLook(next);
-    setError('');
-    void updateAppearance(patch, look).catch((reason: unknown) => { setLook(look); setError(String(reason)); });
-  };
+  const { shown: look, active, error, change: pick } = useAppearance();
 
   return (
     <div className="theme-quick">
@@ -93,7 +81,7 @@ export function ThemeQuick(): React.JSX.Element {
               go({ name: 'settings', tab: 'appearance' });
             }}
           >
-            Custom colours, presets, texture →
+            {active ? 'All looks, colours, texture →' : 'Custom colours, presets, texture →'}
           </button>
       </Popover>
     </div>

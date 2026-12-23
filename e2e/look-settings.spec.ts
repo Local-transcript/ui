@@ -62,6 +62,42 @@ test('saved action lines show refusals and undo completed look changes', async (
   expect(core.all.filter((method) => method === 'look.undo')).toHaveLength(1);
 });
 
+test('with Night on, the older controls show Night and change only what is touched', async ({ page }) => {
+  const core = lookCore();
+  core.settings.appearance = JSON.stringify({ brand: '#ffd23f', accent: '#ff6a3d', depth: 1, halftone: true, motion: true });
+  await show(page, { name: 'Look settings', path: '/#/settings/appearance', full: true }, core);
+  const now = () => core.lookState!.look as unknown as typeof NIGHT_LOOK;
+  await expect(page.getByRole('region', { name: 'Presets' })).toHaveCount(0);
+  await expect(page.getByLabel('Brand colour hex')).toHaveValue('#1b1d21');
+  await expect(page.getByLabel('Accent colour hex')).toHaveValue('#ff8a7a');
+  await expect(page.getByLabel('Halftone dots on page heads')).not.toBeChecked();
+  await expect(page.getByLabel('Shadow depth')).toHaveValue('0');
+
+  // From the Theme panel: the same colours, and Settings follows.
+  await page.getByRole('button', { name: 'Theme', exact: true }).click();
+  const theme = page.getByRole('dialog', { name: 'Theme colours' });
+  await expect(theme).toContainText('#1b1d21');
+  await theme.getByRole('button', { name: 'Blue' }).click();
+  await expect(theme.getByRole('button', { name: 'Blue' })).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Accent colour hex')).toHaveValue('#2f6bff');
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await expect(page.locator('html')).toHaveClass(/no-dots/);
+  expect(now()).toEqual(withChanges(NIGHT_LOOK, { colors: { accent: '#2f6bff', onAccent: '#000000' } }));
+
+  // A refusal is said, and the control goes back.
+  core.failNext.set('look.set', 'Look not changed: the text would be hard to read.');
+  await page.getByLabel('Halftone dots on page heads').click();
+  await expect(page.getByRole('alert')).toHaveText('Look not changed: the text would be hard to read.');
+  await expect(page.getByLabel('Halftone dots on page heads')).not.toBeChecked();
+
+  await page.getByRole('button', { name: 'Reset to the standard look' }).click();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+  await expect(page.getByLabel('Accent colour hex')).toHaveValue('#ff4e7e');
+  expect(core.lookState!.id).toBe('standard');
+  expect(core.settings.appearance).toContain('#ffd23f');
+});
+
 const LAST = withChanges(NIGHT_LOOK, { corners: 4 });
 
 test('the last own look is listed plainly, can only be used, and is never offered for replacing', async ({ page }) => {
