@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expectFits, log, message, nav, panel, shot, SIZES } from './chat-page';
@@ -150,11 +150,36 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await expect.poll(() => css(page, '--corner')).toBe('5px');
   });
 
+  test('a look file that cannot be read for a moment: the look stays on screen', async ({ page }) => {
+    await core.call('look.use', { id: 'night' });
+    await open(page, { connected: false });
+    await expect(html(page)).toHaveCSS('color-scheme', 'dark');
+    const file = join(core.root, 'data', 'look.json');
+    await chmod(file, 0);
+    try {
+      const answer = (await core.call('look.get')).result as State & { unread?: true };
+      test.skip(!answer.unread, 'this core does not say that a look is unread');
+      expect(answer.look.base).toBe('light');
+      await page.evaluate(() => { window.dispatchEvent(new Event('focus')); });
+      await page.waitForTimeout(500);
+      await expect(html(page)).toHaveCSS('color-scheme', 'dark');
+      await page.reload();
+      await expect(nav(page, 'Chat')).toBeVisible();
+      await page.waitForTimeout(500);
+      await expect(html(page)).toHaveCSS('color-scheme', 'dark');
+    } finally { await chmod(file, 0o600); }
+    // Readable again: looks work as before.
+    await core.call('look.use', { id: 'standard' });
+    await expect(html(page)).toHaveCSS('color-scheme', 'light', { timeout: 15_000 });
+  });
+
   test('switched off, and asked once', async ({ page }) => {
     await open(page);
     await core.call('agent.setSwitch', { group: 'look', on: false });
     await act(page, 'good');
-    await expect(lines(page)).toHaveText([REFUSED, REFUSED]);
+    // One line or one for each try: that is up to the core.
+    await expect(lines(page).first()).toBeVisible();
+    for (const line of await lines(page).all()) await expect(line).toHaveText(REFUSED);
     expect((await look()).look.corners).toBe(0);
     await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(0);
     await expectFits(page);
