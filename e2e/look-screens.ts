@@ -103,8 +103,9 @@ export function lookCore(): FakeCore {
 export async function installShell(page: Page, core: FakeCore): Promise<void> {
   await page.exposeFunction('__core', (method: string, params: Record<string, unknown>) =>
     core.call(method, params).then((result) => ({ result }), (error: unknown) => ({ error: String(error) })));
+  await page.exposeFunction('__pollCoreEvents', () => core.takeEvents());
   await page.addInitScript(() => {
-    const w = window as unknown as { __core: (m: string, p: unknown) => Promise<{ result?: unknown; error?: string }>; __TAURI_INTERNALS__: unknown };
+    const w = window as unknown as { __core: (m: string, p: unknown) => Promise<{ result?: unknown; error?: string }>; __pollCoreEvents: () => Promise<unknown>; __TAURI_INTERNALS__: unknown };
     const tone = (seconds: number): ArrayBuffer => {
       const rate = 8000;
       const n = rate * seconds;
@@ -117,6 +118,8 @@ export async function installShell(page: Page, core: FakeCore): Promise<void> {
     };
     w.__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args?: { method: string; params?: unknown }, options?: { headers?: Record<string, string> }) => {
+        if (cmd === 'core_events_start') return undefined;
+        if (cmd === 'core_events_poll') return w.__pollCoreEvents();
         if (cmd === 'core_call_raw') return options?.headers?.['x-method'] === 'recordings.read' ? tone(4) : new ArrayBuffer(0);
         if (cmd === 'native_system_info') return { os: 'linux', osVersion: '1', arch: 'x86_64', cpus: 8, memoryBytes: 16e9, freeDiskBytes: 6e10, appVersion: '1.0.0' };
         if (cmd === 'native_logs') return ['10:12:00 started', '10:12:01 core ready'];

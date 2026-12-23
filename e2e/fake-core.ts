@@ -70,6 +70,7 @@ export class FakeCore {
   lookEntries: Array<{ id: string; name: string; readyMade: boolean; look: Row }> = [];
   lookRev = 1;
   lookHistory: Row[] = [];
+  private pendingEvents: Row[] = [];
   private tables = new Map<string, Map<string, Row>>();
   settings: Row = { 'migrate.filesImportedAt': 1, 'migrate.webviewImportedAt': 1 };
   private recording: { id: string; startedAt: number } | null = null;
@@ -131,6 +132,9 @@ export class FakeCore {
     // A copy, as over a socket: nothing the app holds changes by itself.
     return structuredClone((await this.answer(method, params)) ?? null);
   }
+
+  emit(type: string, fields: Row = {}): void { this.pendingEvents.push({ type, ...fields }); }
+  takeEvents(): Row[] { return this.pendingEvents.splice(0); }
 
   private now(): number {
     return (this.clock = Math.max(this.clock + 1, Date.now()));

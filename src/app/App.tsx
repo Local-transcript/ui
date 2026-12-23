@@ -17,6 +17,8 @@ import { useUpcoming } from './upcoming';
 import { agentChat } from './agent-chat';
 import { ChatPanel } from './components/ChatPanel.tsx';
 import { restoreStandardLook } from './look';
+import { applyLook, lookApi, readLook } from './look';
+import { pollCoreEvents } from '../platform/core';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
 export function Keys({ binding }: { binding: string }): React.JSX.Element {
@@ -39,6 +41,26 @@ function Shell(): React.JSX.Element {
   const keys = useShortcuts();
   const quickRecord = useQuickRecord();
   usePrefsVersion();
+  useEffect(() => {
+    let active = true;
+    let running = false;
+    const refresh = async (): Promise<void> => {
+      if (running) return;
+      running = true;
+      try {
+        const events = await pollCoreEvents();
+        if (events.some((event) => event.type === 'look.changed')) {
+          const current = await lookApi.get();
+          if (active) applyLook(readLook(current.look));
+        }
+      } catch { /* Reconnect and focus recovery below will fetch the current value. */ }
+      finally { running = false; }
+    };
+    const timer = window.setInterval(() => void refresh(), 250);
+    const focus = (): void => { void lookApi.get().then((current) => { if (active) applyLook(readLook(current.look)); }).catch(() => undefined); };
+    window.addEventListener('focus', focus);
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', focus); };
+  }, []);
   const live = recordingState === 'RECORDING' || recordingState === 'PAUSED';
 
   // Global keys (Settings → App & updates lets the user rebind them).

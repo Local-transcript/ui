@@ -7,6 +7,8 @@
 //! (next to this executable), else `ltcd` on PATH.
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use ltc_protocol::client::{Client, ConnectError};
@@ -18,6 +20,8 @@ pub struct CoreState {
     client: Mutex<Option<Arc<Client>>>,
     app: std::sync::OnceLock<tauri::AppHandle>,
     launch: tokio::sync::OnceCell<Launch>,
+    events_started: AtomicBool,
+    events: Arc<Mutex<VecDeque<Value>>>,
 }
 
 /// How to start the core: the binary, and the speaker-detection runtime it
@@ -321,12 +325,47 @@ impl CoreState {
             other => other.map_err(|e| e.message),
         }
     }
+
+    async fn start_events(&self) -> Result<(), String> {
+        if self.events_started.swap(true, Ordering::SeqCst) { return Ok(()); }
+        let path = ltc_protocol::socket_path();
+        let client = match Client::connect(&path).await {
+            Ok(client) => client,
+            Err(error) => { self.events_started.store(false, Ordering::SeqCst); return Err(error.to_string()); }
+        };
+        let mut events = match client.subscribe(&["look.changed", "agent.action"]).await {
+            Ok(events) => events,
+            Err(error) => { self.events_started.store(false, Ordering::SeqCst); return Err(error.message); }
+        };
+        let queue = self.events.clone();
+        tauri::async_runtime::spawn(async move {
+            while let Some(event) = events.recv().await {
+                let mut queue = queue.lock().await;
+                if queue.len() == 128 { queue.pop_front(); }
+                queue.push_back(event);
+            }
+        });
+        Ok(())
+    }
 }
 
 /// Call a core method (see `ltc api`); returns its `result`.
 #[tauri::command]
 pub async fn core_call(state: tauri::State<'_, CoreState>, method: String, params: Option<Value>) -> Result<Value, String> {
     state.call(&method, params.unwrap_or(Value::Null), None).await.map(|(v, _)| v)
+}
+
+/// Start one separate event connection after the regular core connection exists.
+#[tauri::command]
+pub async fn core_events_start(state: tauri::State<'_, CoreState>) -> Result<(), String> {
+    state.start_events().await
+}
+
+/// Drain queued core events; the UI polls this small local queue to preserve a single event path.
+#[tauri::command]
+pub async fn core_events_poll(state: tauri::State<'_, CoreState>) -> Result<Vec<Value>, String> {
+    let mut queue = state.events.lock().await;
+    Ok(queue.drain(..).collect())
 }
 
 /// A call with binary parts: the request body is the binary part (may be

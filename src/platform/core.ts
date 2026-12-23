@@ -39,6 +39,20 @@ export function setCoreMode(on: boolean): void {
   coreMode = on;
 }
 
+/** Subscribe through the shell's second connection, separate from request calls. */
+export async function startCoreEvents(): Promise<void> {
+  const t = internals();
+  if (!t) return;
+  await t.invoke<void>('core_events_start');
+}
+
+/** Read queued core events from the shell's local event bridge. */
+export async function pollCoreEvents(): Promise<Array<{ type?: string; rev?: number }>> {
+  const t = internals();
+  if (!t) return [];
+  return t.invoke<Array<{ type?: string; rev?: number }>>('core_events_poll');
+}
+
 /** Ask the shell for the core once; starts it when needed (the shell does). */
 export async function detectCore(): Promise<boolean> {
   const t = internals();
@@ -46,6 +60,7 @@ export async function detectCore(): Promise<boolean> {
   try {
     const hello = await t.invoke<{ name?: string }>('core_call', { method: 'core.hello', params: {} });
     coreMode = hello?.name === 'local-transcript-core';
+    if (coreMode) void startCoreEvents().catch(() => undefined);
   } catch {
     coreMode = false;
   }

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { lookCore, show } from './look-screens';
+import { STANDARD_LOOK } from '../src/app/look';
 
 test('save a named look and switch between it and Standard while disconnected', async ({ page }) => {
   const core = lookCore();
@@ -21,4 +22,13 @@ test('Ctrl+Shift+L restores Standard from any screen', async ({ page }) => {
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
   await page.keyboard.press('Control+Shift+L');
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+});
+
+test('a core look.changed event updates the open screen without reload', async ({ page }) => {
+  const core = await show(page, { name: 'Home', path: '/#/' });
+  const before = await page.locator('body').textContent();
+  core.lookState = { look: STANDARD_LOOK, name: 'Standard look', id: 'standard', rev: 2 };
+  core.emit('look.changed', { rev: 2 });
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+  expect(await page.locator('body').textContent()).toBe(before);
 });
