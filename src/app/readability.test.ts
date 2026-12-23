@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import examples from '../../../readability-examples.json';
+import examples from './readability-examples.json';
 import { contrast, contrastLabel, readablePair } from './theme';
 
 describe('shared readability examples', () => {
