@@ -18,16 +18,21 @@ for (const size of WIDTHS) for (const screen of SCREENS) {
     const fit = await page.evaluate(() => {
       const root = document.documentElement;
       const style = root.getAttribute('style');
-      const classes = ['noht', 'no-dots', 'still', 'no-caps', 'no-jump', 'quiet-bar', 'own-colours'];
+      const classes = ['noht', 'no-dots', 'still', 'no-caps', 'no-jump', 'rounded', 'quiet-bar', 'own-colours'];
       const width = () => document.body.scrollWidth - innerWidth;
       const night = width();
+      const had = root.className;
       classes.forEach((name) => root.classList.remove(name));
       root.removeAttribute('style');
       const standard = width();
       if (style !== null) root.setAttribute('style', style);
+      root.className = had;
       return { night, standard };
     });
     expect(fit.night <= fit.standard, JSON.stringify(fit)).toBe(true);
+    // The picture shows Night again, not the measured standard look.
+    await expect(page.locator('html')).toHaveClass(/no-dots/);
+    expect(await page.evaluate(() => document.body.scrollWidth - innerWidth)).toBe(fit.night);
     if (fit.night > 0) test.info().annotations.push({ type: 'existing standard overflow', description: `${screen.name} at ${size.width}px: ${fit.night}px, unchanged by Night` });
     expect(errors).toEqual([]);
     const name = screen.name.replace(/[^a-z0-9-]/gi, '-');

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { applyLook, lookApi, readLook, type LookEntry, type LookState } from '../look';
+import { applyLook, isSaved, LOOK_CHANGED, lookApi, readLook, type LookEntry, type LookState } from '../look';
 
 /** Core-owned looks and the always available route back to the standard look. */
 export function LookSettings(): React.JSX.Element | null {
@@ -32,14 +32,20 @@ export function LookSettings(): React.JSX.Element | null {
     }).catch(() => { if (live) setAvailable(false); });
     return () => { live = false; };
   }, []);
+  useEffect(() => {
+    if (!available) return;
+    const changed = (): void => void refresh().catch(() => undefined);
+    window.addEventListener(LOOK_CHANGED, changed);
+    return () => window.removeEventListener(LOOK_CHANGED, changed);
+  }, [available]);
 
   if (available === null || available === false) return null;
 
   const useEntry = async (entry: LookEntry): Promise<void> => {
     setBusy(true); setMessage('');
     try {
-      const current = await lookApi.use(entry.id);
-      setState(current); applyLook(readLook(current.look));
+      await lookApi.use(entry.id);
+      await refresh();
       setMessage(`${entry.name} is in use.`);
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
@@ -73,7 +79,7 @@ export function LookSettings(): React.JSX.Element | null {
     finally { setBusy(false); }
   };
 
-  const duplicate = entries.find((entry) => entry.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+  const duplicate = entries.find((entry) => isSaved(entry) && entry.name.toLowerCase() === name.trim().replace(/\s+/g, ' ').toLowerCase());
   return (
     <section className="card look-settings" aria-label="Look">
       <strong>Look</strong>
@@ -87,11 +93,11 @@ export function LookSettings(): React.JSX.Element | null {
                 <span className="look-swatches" aria-hidden="true">
                   <i style={{ background: entry.look.colors.brand }} /><i style={{ background: entry.look.colors.accent }} /><i style={{ background: entry.look.colors.bar }} />
                 </span>
-                <span className="look-name">{entry.readyMade ? entry.name : `“${entry.name}”`}</span>
+                <span className="look-name">{isSaved(entry) ? `“${entry.name}”` : entry.name}</span>
                 {active && <span className="look-current">In use</span>}
                 {entry.readyMade && <span className="muted small">Ready-made</span>}
               </button>
-              {!entry.readyMade && (editing === entry.id ? (
+              {isSaved(entry) && (editing === entry.id ? (
                 <form className="look-inline" onSubmit={(event) => { event.preventDefault(); void renameEntry(entry); }}>
                   <label className="sr-only" htmlFor={`rename-look-${entry.id}`}>New look name</label>
                   <input id={`rename-look-${entry.id}`} className="input" value={rename} onChange={(event) => setRename(event.target.value)} />
@@ -124,7 +130,7 @@ export function LookSettings(): React.JSX.Element | null {
       {saving && (
         <form className="look-save" onSubmit={(event) => {
           event.preventDefault();
-          if (duplicate && !duplicate.readyMade && replaceId !== duplicate.id) setReplaceId(duplicate.id);
+          if (duplicate && replaceId !== duplicate.id) setReplaceId(duplicate.id);
           else void save(replaceId !== null);
         }}>
           <label className="field-label" htmlFor="look-save-name">Look name</label>
@@ -133,7 +139,7 @@ export function LookSettings(): React.JSX.Element | null {
             <button type="submit" className="btn" disabled={busy || !name.trim()}>{replaceId ? 'Replace look' : 'Save'}</button>
             <button type="button" className="btn" onClick={() => { setSaving(false); setName(''); setReplaceId(null); }}>Cancel</button>
           </div>
-          {duplicate && !duplicate.readyMade && <p className="warn" role="alert">There is already a look called “{duplicate.name}”. Replace it?</p>}
+          {duplicate && <p className="warn" role="alert">There is already a look called “{duplicate.name}”. Replace it?</p>}
         </form>
       )}
       <p className="muted small" role="status" aria-live="polite">{message}</p>

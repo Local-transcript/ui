@@ -6,7 +6,7 @@ import { loadNativeSettings } from '../platform/native-settings';
 import { detectCore } from '../platform/core';
 import { importIntoCore } from '../features/migration/import-into-core';
 import { loadAppearance } from './theme';
-import { loadAndApplyLook } from './look';
+import { applyFirstLook, loadAndApplyLook } from './look';
 import '@fontsource/archivo-black/400.css';
 import '@fontsource/jetbrains-mono/400.css';
 import '@fontsource/jetbrains-mono/500.css';
@@ -15,6 +15,8 @@ import '@fontsource/jetbrains-mono/800.css';
 import './styles.css';
 
 const within = <T,>(p: Promise<T>, ms: number) => Promise.race([p, new Promise<undefined>((r) => setTimeout(r, ms))]);
+
+applyFirstLook();
 
 // local-transcript-core does the work (the shell starts it when needed, ≤5 s).
 // Then the one-time import of the old app's data, then settings (they live

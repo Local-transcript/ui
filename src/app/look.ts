@@ -6,7 +6,7 @@
  * values on <html>. Reading is tolerant: a missing or unknown value is the
  * standard one.
  */
-import { DEFAULT_APPEARANCE, contrast, isHex, mix, saveAppearance, textOn, type Appearance } from './theme';
+import { DEFAULT_APPEARANCE, blend, contrast, isHex, mix, readablePair, saveAppearance, textOn, type Appearance } from './theme';
 import { coreCall, isCoreApp } from '../platform/core';
 
 export const STANDARD_COLOURS = {
@@ -60,6 +60,12 @@ export interface Look {
 }
 export interface LookState { look: Look; name?: string; id?: string; rev: number; fallback?: boolean }
 export interface LookEntry { id: string; name: string; readyMade: boolean; look: Look }
+
+/** A look the person saved. The core also lists their last own look ("Your last look"), which can only be used. */
+export const isSaved = (entry: LookEntry): boolean => !entry.readyMade && entry.id !== 'last-own';
+
+/** On `window`, after the core reported another look: Settings reads its list again. */
+export const LOOK_CHANGED = 'look-changed';
 
 export const lookApi = {
   get: () => coreCall<LookState>('look.get'),
@@ -187,6 +193,54 @@ export function readLook(raw: unknown): Look {
   };
 }
 
+/** Text and what it stands on, all at least 4.5:1. The same table as the core's. */
+const PAIRS: ReadonlyArray<[on: LookColour, texts: LookColour[]]> = [
+  ['page', ['text', 'muted', 'link']],
+  ['surface', ['text', 'muted', 'faint', 'link']],
+  ['panel', ['text', 'muted', 'faint', 'link']],
+  ['field', ['text', 'faint']],
+  ['wash', ['text', 'muted', 'faint', 'link']],
+  ['bar', ['onBar', 'onBarSoft', 'barMark']],
+  ['selected', ['onSelected', 'onBarSoft', 'barMark']],
+  ['button', ['onButton']],
+  ['brand', ['onBrand']],
+  ['accent', ['onAccent']],
+];
+/** Only while dots are on. */
+const DOT_PAIRS: typeof PAIRS = [['dots', ['onBrand']], ['dotsQuiet', ['text']]];
+
+/** Every required pair can be read. Pairs of standard colours only are skipped, as in the core. */
+export function readable(look: Look): boolean {
+  const c = look.colors;
+  const standard = (...names: LookColour[]): boolean => names.every((name) => c[name] === STANDARD_COLOURS[name]);
+  const pairs = look.dots ? [...PAIRS, ...DOT_PAIRS] : PAIRS;
+  if (!pairs.every(([on, texts]) => texts.every((text) => standard(text, on) || readablePair(c[text], c[on])))) return false;
+  // The recording screen: accent dots at 55 % behind the text on the bar.
+  return !look.dots || standard('onBar', 'accent', 'bar') || readablePair(c.onBar, blend(c.accent, c.bar, 0.55));
+}
+
+const inStep = (n: number, step: number): boolean => Math.abs(n / step - Math.round(n / step)) < 1e-6;
+
+/**
+ * The app's own copy of the look, for the first picture while the core is
+ * still starting. It comes from the web view's storage, not from the core, so
+ * it is checked as strictly as a change is there: exactly the format, every
+ * value allowed, all text readable. Anything else is `null` (standard look).
+ */
+export function checkedCopy(text: string | null): Look | null {
+  if (!text || text.length > 4096) return null;
+  try {
+    const raw: unknown = JSON.parse(text);
+    const look = readLook(raw);
+    // Reading repairs; a copy that needed any repair, or holds more, is not ours.
+    if (JSON.stringify(raw) !== JSON.stringify(look)) return null;
+    const steps = inStep(look.corners, 1) && inStep(look.frame, 0.5) && inStep(look.shadow.depth, 0.25) && inStep(look.spacing, 0.05);
+    return steps && readable(look) ? look : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `look` with `changes` written over it. */
 export function withChanges(look: Look, changes: LookChanges): Look {
   return {
@@ -295,13 +349,14 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
     !look.motion && 'still',
     !look.caps && 'no-caps',
     kind !== 'hard' && 'no-jump',
+    look.corners > 0 && 'rounded',
     c.bar === c.surface && 'quiet-bar',
     LOOK_COLOURS.some((k) => !TINTS.has(k) && c[k] !== STANDARD_COLOURS[k]) && 'own-colours',
   ].flatMap((x) => (x ? x.split(' ') : []));
   return { vars, classes };
 }
 
-const CLASSES = ['noht', 'no-dots', 'still', 'no-caps', 'no-jump', 'quiet-bar', 'own-colours'];
+const CLASSES = ['noht', 'no-dots', 'still', 'no-caps', 'no-jump', 'rounded', 'quiet-bar', 'own-colours'];
 let drawn: string[] = [];
 
 /**
@@ -314,6 +369,30 @@ export function applyLook(look: Look, converted = false, root: HTMLElement = doc
   for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
   drawn = Object.keys(vars);
   for (const name of CLASSES) root.classList.toggle(name, classes.includes(name) && !(converted && name === 'no-dots'));
+  keepCopy(converted ? null : look);
+}
+
+const COPY = 'look-copy';
+
+/** The look the core gave, for the next start. None when the core has no looks. */
+function keepCopy(look: Look | null): void {
+  try {
+    if (look) localStorage.setItem(COPY, JSON.stringify(look));
+    else localStorage.removeItem(COPY);
+  } catch {
+    /* best-effort: only the first picture depends on it */
+  }
+}
+
+/** Before the core answers: the look of last time if its copy is sound, else the standard one (the style sheet). */
+export function applyFirstLook(): void {
+  let copy: Look | null = null;
+  try {
+    copy = checkedCopy(localStorage.getItem(COPY));
+  } catch {
+    /* no storage */
+  }
+  if (copy) applyLook(copy);
 }
 
 /** Load the core-owned look before first paint. Older cores keep today's setting. */

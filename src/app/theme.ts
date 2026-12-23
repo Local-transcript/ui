@@ -64,6 +64,12 @@ export function mix(hex: string, target: number, k: number): string {
   return out;
 }
 
+/** `top` at `share` (0..1) over `below`. */
+export function blend(top: string, below: string, share: number): string {
+  const part = (hex: string, i: number): number => parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16);
+  return `#${[0, 1, 2].map((i) => Math.round(part(top, i) * share + part(below, i) * (1 - share)).toString(16).padStart(2, '0')).join('')}`;
+}
+
 function luminance(hex: string): number {
   const c = [0, 1, 2].map((i) => {
     const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;

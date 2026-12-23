@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_APPEARANCE, themeVars } from './theme';
-import { STANDARD_LOOK, fromAppearance, lookStyle, readLook, withChanges } from './look';
+import { DEFAULT_APPEARANCE, PRESETS, themeVars } from './theme';
+import { NIGHT_LOOK, STANDARD_LOOK, checkedCopy, fromAppearance, lookStyle, readLook, readable, withChanges } from './look';
 
 describe('look data', () => {
   it('fills missing or malformed fields from format 1 defaults', () => {
@@ -25,5 +25,50 @@ describe('look data', () => {
     expect(style.vars['--space-md']).toBe('13.2px');
     expect(style.classes).toContain('no-caps');
     expect(style.classes).toContain('no-dots');
+  });
+});
+
+describe('the copy for the first picture', () => {
+  const check = (value: unknown) => checkedCopy(JSON.stringify(value));
+
+  it('is used only when it is a whole, valid look', () => {
+    expect(check(STANDARD_LOOK)).toEqual(STANDARD_LOOK);
+    expect(check(NIGHT_LOOK)).toEqual(NIGHT_LOOK);
+    expect(checkedCopy(null)).toBeNull();
+    const { corners: _, ...missing } = NIGHT_LOOK;
+    const broken: unknown[] = [
+      null, [], 'dark', missing,
+      { ...NIGHT_LOOK, format: 2 },
+      { ...NIGHT_LOOK, css: 'body{}' },
+      { ...NIGHT_LOOK, corners: '14' },
+      { ...NIGHT_LOOK, corners: 21 },
+      { ...NIGHT_LOOK, corners: 3.5 },
+      { ...NIGHT_LOOK, spacing: 1.01 },
+      { ...NIGHT_LOOK, base: 'url(x)' },
+      { ...NIGHT_LOOK, fonts: { titles: 'system', text: 'archivo' } },
+      { ...NIGHT_LOOK, colors: { ...NIGHT_LOOK.colors, page: 'red' } },
+      { ...NIGHT_LOOK, colors: { ...NIGHT_LOOK.colors, halo: '#000000' } },
+    ];
+    for (const value of broken) expect(check(value), JSON.stringify(value)).toBeNull();
+    for (const text of ['', '{', JSON.stringify(NIGHT_LOOK).slice(0, -1), JSON.stringify(NIGHT_LOOK) + ' '.repeat(4096)]) expect(checkedCopy(text)).toBeNull();
+    // Every step of 0.05 the core can store.
+    for (let i = 16; i <= 25; i++) expect(check({ ...NIGHT_LOOK, spacing: Math.round(i * 5) / 100 })).not.toBeNull();
+  });
+
+  it('is not used when text in it cannot be read', () => {
+    const colours = (colors: Partial<typeof NIGHT_LOOK.colors>, look = NIGHT_LOOK) => withChanges(look, { colors });
+    expect(check(colours({ text: '#141518' }))).toBeNull();
+    expect(check(colours({ faint: '#5a5d65' }))).toBeNull();
+    expect(check(colours({ onAccent: '#ffffff' }))).toBeNull();
+    expect(check(colours({ surface: '#ffff00', text: '#ffffff' }, STANDARD_LOOK))).toBeNull();
+    // Pairs over dots count only while dots are on.
+    expect(readable(colours({ dots: '#101010' }, STANDARD_LOOK))).toBe(false);
+    expect(readable(withChanges(STANDARD_LOOK, { colors: { dots: '#101010' }, dots: false }))).toBe(true);
+    expect(readable(colours({ accent: '#ffffff' }, STANDARD_LOOK))).toBe(false); // white dots behind white text while recording
+  });
+
+  it('judges converted presets like the core: weak placeholder text on the warning box', () => {
+    const readableNames = PRESETS.filter((p) => readable(fromAppearance({ ...DEFAULT_APPEARANCE, brand: p.brand, accent: p.accent }))).map((p) => p.name);
+    expect(readableNames).toEqual(['Halftone']);
   });
 });

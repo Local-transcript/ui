@@ -253,9 +253,10 @@ export class FakeCore {
       return this.lookState;
     }
     if (method === 'look.save') {
-      const name = String(p.name ?? '').trim();
+      const name = String(p.name ?? '').trim().replace(/\s+/g, ' ');
       const match = this.lookEntries.find((item) => item.name.toLowerCase() === name.toLowerCase());
-      if (match?.readyMade) throw 'A ready-made look cannot be replaced.';
+      // As in the core: also while the last own look is not in the list.
+      if (match?.readyMade || name.toLowerCase() === 'your last look') throw `${name} is the name of a look the app has itself.`;
       if (match && p.replace !== true) throw `There is already a look called ${name}.`;
       const id = match?.id ?? `own-${this.lookEntries.length}`;
       if (match) Object.assign(match, { look: this.lookState!.look });
@@ -263,7 +264,7 @@ export class FakeCore {
       return { id, name, rev: ++this.lookRev };
     }
     if (method === 'look.rename') {
-      const entry = this.lookEntries.find((item) => item.id === p.id && !item.readyMade);
+      const entry = this.lookEntries.find((item) => item.id === p.id && !item.readyMade && item.id !== 'last-own');
       if (!entry) throw 'Unknown saved look.';
       entry.name = String(p.name ?? '').trim();
       if (this.lookState?.id === entry.id) this.lookState.name = entry.name;
@@ -271,7 +272,7 @@ export class FakeCore {
     }
     if (method === 'look.delete') {
       const before = this.lookEntries.length;
-      this.lookEntries = this.lookEntries.filter((item) => item.id !== p.id || item.readyMade);
+      this.lookEntries = this.lookEntries.filter((item) => item.id !== p.id || item.readyMade || item.id === 'last-own');
       if (this.lookEntries.length === before) throw 'Unknown saved look.';
       return { rev: ++this.lookRev };
     }

@@ -1369,7 +1369,7 @@ details.tier-card[open] > summary .muted { color: var(--on-brand); }
 .btn, .icon-btn, .input, select, textarea, .source-card, .source-card .icon, .evrec, .model-pick, .mic-row, .mode, .format, .preset,
 .preset-chip, .swatch, .chip, .toggle, .seg-control, .key-btn, .warn, .start-error, .rec-alert, .row-menu > summary, .row-rename,
 .player-wave, .marker, .cta .art, .media-art, .agenda-num, .kbd-grid > *, .chat-msg.is-user, .chat-open, .person, .usage-bar,
-input[type="color"], .wrap-n, .agenda-n { border-radius: var(--corner-sm); }
+input[type="color"], .wrap-n, .agenda-n, .look-option, .look-pick, .look-save { border-radius: var(--corner-sm); }
 .pill, .badge, .saved-tag, .item-tag, .src-outline, .rec-hero .src, code, kbd, input[type="checkbox"], .cal-num, progress,
 .spinner { border-radius: min(var(--corner-sm), 6px); }
 .card > strong:first-child, .card > .model-title:first-child, .card > .card-title:first-child, details.tier-card > summary,
@@ -1396,6 +1396,8 @@ progress { overflow: hidden; }
 @media (min-width: 481px) { .no-dots .dots { display: none; } }
 /* without a hard shadow nothing jumps out of the page */
 .no-jump :is(.btn, .meeting-item, .source-card, .evrec, .swatch):is(:hover, :active, .selected, [aria-pressed="true"]):not(:disabled) { transform: none; }
+/* "Record now" on a calendar event: a band with a hard left edge looks cut off beside round corners, so there it is a button of its own width */
+.rounded .evgo { align-self: flex-start; gap: var(--space-2xs); margin-top: var(--space-2xs); padding-block: 1px; border-left: 0; border-radius: var(--corner-sm); }
 /* a title bar in the colour of its card needs a line under it */
 .quiet-bar .card > :is(strong, .model-title, .card-title):first-child { border-bottom: var(--rule-line); }
 /* own colours were checked at full strength, so nothing may be see-through */

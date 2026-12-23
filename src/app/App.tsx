@@ -18,7 +18,7 @@ import { agentChat } from './agent-chat';
 import { AGENT_ACTION_EVENT } from '../platform/agent';
 import { ChatPanel } from './components/ChatPanel.tsx';
 import { restoreStandardLook } from './look';
-import { applyLook, lookApi, readLook } from './look';
+import { applyLook, LOOK_CHANGED, lookApi, readLook } from './look';
 import { pollCoreEvents } from '../platform/core';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
@@ -54,6 +54,7 @@ function Shell(): React.JSX.Element {
         if (events.some((event) => event.type === 'look.changed')) {
           const current = await lookApi.get();
           if (active) applyLook(readLook(current.look));
+          window.dispatchEvent(new Event(LOOK_CHANGED));
         }
       } catch { /* Reconnect and focus recovery below will fetch the current value. */ }
       finally { running = false; }
