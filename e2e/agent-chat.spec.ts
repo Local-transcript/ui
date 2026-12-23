@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import { expectFits, log, message, nav, panel, say, shot, SIZES } from './chat-page';
-import { BLOCKED_COMPANY, BLOCKED_SETTINGS, FakeCore, NOTICE } from './fake-core';
+import { FakeCore, NOTICE, OTHER_ACCOUNT, REFUSAL_URL, REFUSALS, type Refusal } from './fake-core';
 
 /** Chat with the user's own agent, against a simulated core (no agent, no account, no network). */
 let core: FakeCore;
@@ -32,6 +32,8 @@ async function installShell(page: Page): Promise<void> {
     };
   });
 }
+
+const opened = (page: Page) => page.evaluate(() => (window as unknown as { __opened: string[] }).__opened);
 
 async function openChat(page: Page, path = '/'): Promise<void> {
   await installShell(page);
@@ -105,7 +107,7 @@ for (const size of SIZES) {
       await expectFits(page);
       await shot(page, '02-missing');
       await panel(page).getByRole('button', { name: 'How to install' }).click();
-      expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual(['https://code.claude.com/docs/en/setup']);
+      expect(await opened(page)).toEqual(['https://code.claude.com/docs/en/setup']);
 
       core.agent = 'too-old';
       await panel(page).getByRole('button', { name: 'Check again' }).click();
@@ -243,7 +245,8 @@ for (const size of SIZES) {
       expect(core.all.filter((m) => m === 'summary.run')).toHaveLength(1);
     });
 
-    for (const [problem, text] of [['blocked-settings', BLOCKED_SETTINGS], ['blocked-company', BLOCKED_COMPANY]] as const) {
+    for (const problem of Object.keys(REFUSALS) as Refusal[]) {
+      const text = REFUSALS[problem].help;
       test(`${problem}: one clear refusal, before connecting and while connected`, async ({ page }) => {
         const p = panel(page);
         const button = (name: string | RegExp) => p.getByRole('button', { name });
@@ -260,6 +263,8 @@ for (const size of SIZES) {
         await refusedOnce();
         await expect(button('Check again')).toBeFocused();
         await shot(page, `${problem}-before`);
+        await button('More about this').click();
+        expect(await opened(page)).toEqual([REFUSAL_URL]);
         core.addChat('Trip', 'Plan a trip', 'Start with the train.');
         await button('Check again').click();
         await expect(log(page)).toContainText('Start with the train.');
@@ -299,6 +304,34 @@ for (const size of SIZES) {
       });
     }
 
+    test('a chat of another Claude account: nothing is sent, it can be read, and a new chat works', async ({ page }) => {
+      core.connected = true;
+      const old = core.addChat('Trip', 'Plan a trip', 'Start with the train.');
+      core.otherAccount.add(old.id);
+      await openChat(page);
+      await message(page).fill('And the way back?');
+      await message(page).press('Enter');
+      await expect(panel(page).getByRole('alert')).toHaveCount(1);
+      await expect(panel(page).getByRole('alert')).toContainText(OTHER_ACCOUNT);
+      await expect(panel(page).getByText(OTHER_ACCOUNT)).toBeInViewport({ ratio: 1 });
+      await expect(message(page)).toHaveValue('And the way back?');
+      await expect(log(page)).toContainText('Start with the train.');
+      await expect(panel(page).getByText('is writing')).toHaveCount(0);
+      expect(old.messages).toHaveLength(2);
+      await expectFits(page);
+      await shot(page, 'other-account');
+      await panel(page).getByRole('button', { name: 'New chat' }).click();
+      await expect(panel(page).getByRole('alert')).toHaveCount(0);
+      await expect(message(page)).toHaveValue('And the way back?');
+      await panel(page).getByRole('button', { name: 'Send' }).click();
+      await expect(log(page)).toContainText('And the way back?');
+      core.write('Take the night train.');
+      core.end();
+      await expect(log(page)).toContainText('Take the night train.');
+      expect(core.chats).toHaveLength(2);
+      expect(old.messages).toHaveLength(2);
+    });
+
     for (const agent of ['not-found', 'too-old'] as const) {
       test(`an agent that is ${agent} on sending: the reason appears once`, async ({ page }) => {
         core.connected = true;
@@ -327,6 +360,14 @@ for (const size of SIZES) {
       await expect(log(page)).toContainText('Half of');
       await expectFits(page);
       await shot(page, 'core-gone');
+      // The shell tries to start it again, in vain.
+      core.goneText = 'local-transcript-core did not start within 5 s (/run/user/1000/local-transcript/core.sock).';
+      await panel(page).getByRole('button', { name: 'Check again' }).click();
+      await expect(panel(page).getByRole('alert')).toContainText('did not start within 5 s');
+      await expect(panel(page).getByText('is writing')).toHaveCount(0);
+      await expect(panel(page).getByRole('button', { name: 'Stop' })).toHaveCount(0);
+      await expectFits(page);
+      await shot(page, 'core-not-started');
       core.end('stopped');
       core.gone = false;
       await panel(page).getByRole('button', { name: 'Check again' }).click();

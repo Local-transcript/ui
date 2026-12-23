@@ -102,5 +102,6 @@ export function isUnclear(err: unknown): boolean {
 
 /** The core could not be reached, so nothing is known about a reply it was writing. */
 export function isUnreachable(err: unknown): boolean {
-  return isUnclear(err) || errorText(err) === 'The connection to the core is closed.';
+  // The last two: the shell found no core and could not start one (src-tauri/src/core.rs).
+  return isUnclear(err) || /^(The connection to the core is closed|local-transcript-core did not start|Could not start local-transcript-core)/.test(errorText(err));
 }

@@ -9,10 +9,26 @@
 export const NOTICE = 'Messages go to Anthropic through your own Claude account. Claude Code adds basic details such as the folder path, system version, date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. Your meetings are not shared.';
 
 /** Word for word the refusals of the real core, with a long path as people have them. */
-export const blockedSettings = (file: string): string => `Chat is off: ${file} has an \`env\` block, which Claude Code would apply to your messages. Empty or remove \`env\` in that file, then try again.`;
-export const blockedCompany = (file: string): string => `Chat is off: your company's Claude Code rules (${file}) have an \`env\` block, which Claude Code would apply to your messages. Ask whoever manages those rules.`;
-export const BLOCKED_SETTINGS = blockedSettings('/home/alexandra.montgomery-kowalska/Documents/work-profiles/claude-code-settings/.claude.json');
-export const BLOCKED_COMPANY = blockedCompany('/home/alexandra.montgomery-kowalska/Documents/work-profiles/claude-code-settings/remote-settings.json');
+export const blockedSettings = (file: string): string => `Chat is off because a Claude Code settings file on this computer could change where your messages go or what Claude can do. ${file} has an \`env\` block (a list of settings). Empty or remove \`env\` in that file, then try again.`;
+export const unreadableSettings = (file: string): string => `Chat is off because a Claude Code settings file on this computer cannot be checked. ${file} could not be read or understood, so it may hold an \`env\` block (a list of settings). Repair that file, then try again.`;
+export const blockedCompany = (file: string): string => `Chat is off because your company's rules for Claude Code could change where your messages go or what Claude can do. The rules in ${file} have an \`env\` block (a list of settings). Ask whoever manages those rules.`;
+export const unreadableCompany = (file: string): string => `Chat is off because your company's rules for Claude Code cannot be checked. ${file} could not be read or understood, so it may hold an \`env\` block (a list of settings). Ask whoever manages those rules.`;
+export const blockedHelper = (file: string): string => `Chat is off because your company's rules let another program decide how Claude Code behaves. The rules in ${file} name a helper program (\`policyHelpers\`). Ask whoever manages those rules.`;
+/** Omarchy's account switcher gave no answer. */
+export const NO_ACCOUNT = "Chat is off because it cannot tell which Claude account is in use. Omarchy's account switcher (`omarchy-agent-account-home claude`) gave no usable answer, so an `env` block (a list of settings) could be missed. Check your accounts in Omarchy, then try again.";
+/** An ordinary error of `agent.send`: the agent stays usable. */
+export const OTHER_ACCOUNT = 'This chat was started with another Claude account, so nothing was sent. Switch back to that account to continue it, or start a new chat.';
+export const REFUSAL_URL = 'https://github.com/Local-transcript/landing/wiki/Agent-Chat#when-chat-is-refused';
+
+const PROFILE = '/home/alexandra.montgomery-kowalska/Documents/work-profiles/claude-code-settings';
+/** Each way Chat is refused: what the core calls it, and what it says. */
+export const REFUSALS = {
+  'blocked-settings': { problem: 'blocked-settings', help: blockedSettings(`${PROFILE}/.claude.json`) },
+  'blocked-company': { problem: 'blocked-company', help: blockedCompany(`${PROFILE}/remote-settings.json`) },
+  'blocked-helper': { problem: 'blocked-company', help: blockedHelper(`${PROFILE}/remote-settings.json`) },
+  'no-account': { problem: 'blocked-settings', help: NO_ACCOUNT },
+} as const;
+export type Refusal = keyof typeof REFUSALS;
 
 type Row = Record<string, unknown>;
 interface Message { id: string; role: 'user' | 'agent'; text: string; at: number; state: 'streaming' | 'done' | 'stopped' | 'failed'; error: string | null }
@@ -20,13 +36,16 @@ interface Chat { id: string; title: string; createdAt: number; updatedAt: number
 
 export class FakeCore {
   /** What the agent on this computer is like. */
-  agent: 'ok' | 'not-found' | 'too-old' | 'error' | 'blocked-settings' | 'blocked-company' = 'ok';
+  agent: 'ok' | 'not-found' | 'too-old' | 'error' | Refusal = 'ok';
   connected = false;
   /** A core from before chat; `core.shutdown` replaces it unless `newerCore` is off. */
   old = false;
   newerCore = true;
   /** Not reachable: every `agent.*` call fails. */
   gone = false;
+  goneText = 'The connection to the core is closed.';
+  /** Ids of chats started with another Claude account than the one in use. */
+  otherAccount = new Set<string>();
   /** Transcribing, recording or downloading. */
   busy = false;
   /** Transcribe while recording; the text is ready, and saved, the moment the recording stops. */
@@ -93,7 +112,7 @@ export class FakeCore {
       this.failNext.delete(method);
       throw refusal; // the shell passes on the message, as a string
     }
-    if (this.gone && method.startsWith('agent.')) throw 'The connection to the core is closed.';
+    if (this.gone && method.startsWith('agent.')) throw this.goneText;
     if (this.old && method.startsWith('agent.')) throw `Unknown method: ${method}`;
     // A copy, as over a socket: nothing the app holds changes by itself.
     return structuredClone((await this.answer(method, params)) ?? null);
@@ -111,24 +130,25 @@ export class FakeCore {
 
   /** Why the agent cannot be used, for people; also the error of a refused connect and send. */
   help(): string | null {
+    if (this.agent in REFUSALS) return REFUSALS[this.agent as Refusal].help;
     return {
       ok: null,
       'not-found': 'Claude Code was not found on this computer. Install it, sign in, then try again.',
       'too-old': 'This version of Claude Code cannot be restricted to chat only. Update Claude Code, then try again.',
       error: 'Claude Code was found but did not answer a version check. Reinstall or update it.',
-      'blocked-settings': BLOCKED_SETTINGS,
-      'blocked-company': BLOCKED_COMPANY,
-    }[this.agent];
+    }[this.agent as Exclude<typeof this.agent, Refusal>];
   }
 
   private status(): unknown {
     const found = this.agent !== 'not-found';
+    const refusal = this.agent in REFUSALS ? REFUSALS[this.agent as Refusal] : null;
+    const versions: Partial<Record<typeof this.agent, string | null>> = { 'not-found': null, 'too-old': '1.0.3', 'no-account': null };
     return {
       connected: this.connected ? 'claude-code' : null,
       agents: [{
-        id: 'claude-code', name: 'Claude Code', found, version: found ? (this.agent === 'too-old' ? '1.0.3' : '2.1.0') : null,
-        usable: this.agent === 'ok', problem: this.agent === 'ok' ? null : this.agent, help: this.help(),
-        helpUrl: 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
+        id: 'claude-code', name: 'Claude Code', found, version: this.agent in versions ? versions[this.agent] : '2.1.0',
+        usable: this.agent === 'ok', problem: refusal?.problem ?? (this.agent === 'ok' ? null : this.agent), help: this.help(),
+        helpUrl: refusal ? REFUSAL_URL : 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
         notice: NOTICE,
       }],
     };
@@ -145,6 +165,7 @@ export class FakeCore {
     if (!text) throw 'Write a message first.';
     if (!this.connected) throw 'No agent is connected. Connect one first (agent.connect).';
     if (this.agent !== 'ok') throw this.help();
+    if (this.otherAccount.has(String(p.chatId))) throw OTHER_ACCOUNT;
     if (this.running()) throw 'The agent is busy with another reply. Wait for it to finish, or stop it.';
     const chat = p.chatId ? this.find(p.chatId) : this.addChat(text.slice(0, 60));
     const user: Message = { id: `m-${++this.ids}`, role: 'user', text, at: this.now(), state: 'done', error: null };

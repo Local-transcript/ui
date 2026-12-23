@@ -1,10 +1,12 @@
 import { expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
-import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expectFits, log, message, nav, panel, say, shot, SIZES } from './chat-page';
-import { blockedCompany, blockedSettings, NOTICE } from './fake-core';
+import {
+  blockedCompany, blockedHelper, blockedSettings, NO_ACCOUNT, NOTICE, OTHER_ACCOUNT, REFUSAL_URL, unreadableCompany, unreadableSettings,
+} from './fake-core';
 import { installShell, LTCD, speechWav, TestCore, withSink } from './test-core';
 
 /**
@@ -148,16 +150,19 @@ for (const size of SIZES) {
       expect((await core.agentRuns()).filter((r) => r.args[0] === 'purge').map((r) => r.args)).toEqual([['purge', '--yes', first!.cwd]]);
     });
 
-    for (const [problem, name, blocked, unreadable] of [
-      ['blocked-settings', '.claude.json', blockedSettings,
-        (f: string) => `Chat is off: ${f} could not be read or understood, so it cannot be checked for an \`env\` block. Repair that file, then try again.`],
-      ['blocked-company', '.claude/remote-settings.json', blockedCompany,
-        (f: string) => `Chat is off: the company rules in ${f} could not be read or understood, so they cannot be checked for an \`env\` block. Ask whoever manages those rules.`],
+    const env = { env: { SECRET_NAME: 'secret-value' } };
+    for (const [title, problem, name, block, blocked, unreadable] of [
+      ['blocked-settings', 'blocked-settings', '.claude.json', env, blockedSettings, unreadableSettings],
+      ['blocked-company', 'blocked-company', '.claude/remote-settings.json', env, blockedCompany, unreadableCompany],
+      ['blocked-helper', 'blocked-company', '.claude/remote-settings.json', { policyHelpers: [{ path: 'secret-value' }] }, blockedHelper, unreadableCompany],
     ] as const) {
-      test(`${problem}: refused before connecting and while connected, then the chat works`, async ({ page }) => {
+      test(`${title}: refused before connecting and while connected, then the chat works`, async ({ page }) => {
         test.setTimeout(60_000);
         const file = join(core.home, name);
-        const block = JSON.stringify({ env: { SECRET_NAME: 'secret-value' } });
+        // A helper program that says so when it is run.
+        const helper = join(core.root, 'secret-value');
+        await writeFile(helper, `#!/bin/sh\n: > '${core.root}/helper-ran'\n`, { mode: 0o755 });
+        const content = JSON.stringify(block).replace('"path":"secret-value"', `"path":${JSON.stringify(helper)}`);
         const p = panel(page);
         const button = (label: string | RegExp) => p.getByRole('button', { name: label });
         const sends: unknown[] = [];
@@ -173,22 +178,22 @@ for (const size of SIZES) {
           await expect(button('Check again')).toHaveCount(1);
           await expect(button(/^(Connect|Send|New chat|How to install)/)).toHaveCount(0);
           expect(await page.content()).not.toMatch(/SECRET_NAME|secret-value/);
-          expect((await call('agent.status')).result).toMatchObject({ agents: [{ usable: false, problem, help: text }] });
+          expect((await call('agent.status')).result).toMatchObject({ agents: [{ usable: false, problem, help: text, helpUrl: REFUSAL_URL }] });
           await expectFits(page);
         };
 
         // Before connecting: a block, then a file that is not understood, then none.
         await core.installAgent();
-        await writeFile(file, block);
+        await writeFile(file, content);
         await installShell(page, core);
         await page.goto('/');
         await nav(page, 'Chat').click();
         await refused(blocked(file));
-        await shot(page, `real-${problem}-before`);
+        await shot(page, `real-${title}-before`);
         await writeFile(file, '{ "env": { "SECRET_NAME": "secret-value"');
         await button('Check again').click();
         await refused(unreadable(file));
-        await shot(page, `real-${problem}-unreadable`);
+        await shot(page, `real-${title}-unreadable`);
         await rm(file);
         await button('Check again').click();
         await connect(page).click();
@@ -200,14 +205,14 @@ for (const size of SIZES) {
         }
 
         // While connected: one refused send, nothing started, noted or changed.
-        await writeFile(file, block);
+        await writeFile(file, content);
         const before = (await call('agent.chats')).result;
         await message(page).fill('Not sent yet');
         await message(page).press('Enter');
         await refused(blocked(file));
         await message(page).press('Enter');
         await expect(message(page)).toHaveValue('Not sent yet');
-        await shot(page, `real-${problem}-connected`);
+        await shot(page, `real-${title}-connected`);
         expect(sends).toHaveLength(3);
         expect(await conversations()).toHaveLength(2);
         expect(await core.networkLog()).toHaveLength(2);
@@ -228,7 +233,7 @@ for (const size of SIZES) {
         expect((await call('agent.status')).result).toMatchObject({ connected: null });
 
         // An empty block is no reason to refuse.
-        await writeFile(file, '{ "env": {} }');
+        await writeFile(file, '{ "env": {}, "policyHelper": {}, "policyHelpers": [] }');
         await button('Check again').click();
         await connect(page).click();
         await expect(message(page)).toHaveValue('Not sent yet');
@@ -236,8 +241,71 @@ for (const size of SIZES) {
         await button('Send').click();
         await expect(log(page)).toContainText(`Still the same chat. Your message has 12 characters. ${REPLY}`);
         expect(sends).toHaveLength(4);
+        await expect(access(join(core.root, 'helper-ran'))).rejects.toThrow();
       });
     }
+
+    test('Omarchy accounts: a chat stays with its own, and no answer from the switcher refuses', async ({ page }) => {
+      test.setTimeout(60_000);
+      const p = panel(page);
+      const button = (label: string) => p.getByRole('button', { name: label });
+      const state = async () => [await conversations(), await core.networkLog(), (await core.call('agent.chats')).result];
+      await core.installAgent({ omarchy: true });
+      await core.useAccount(null);
+      await installShell(page, core);
+      await page.goto('/');
+      await nav(page, 'Chat').click();
+      await expect(p.getByText(NO_ACCOUNT, { exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(connect(page)).toHaveCount(0);
+      expect(await core.agentRuns()).toEqual([]);
+      await expectFits(page);
+      await shot(page, 'real-no-account-before');
+
+      await core.useAccount('main');
+      await button('Check again').click();
+      await connect(page).click();
+      await say(page, 'hello');
+      await expect(log(page)).toContainText(REPLY);
+      await expect(stop(page)).toHaveCount(0);
+
+      // Another account: nothing is sent, the text stays, the chat can be read.
+      await core.useAccount('second');
+      let before = await state();
+      await message(page).fill('Not sent yet');
+      await message(page).press('Enter');
+      await expect(p.getByRole('alert')).toContainText(OTHER_ACCOUNT);
+      await expect(p.getByText(OTHER_ACCOUNT)).toBeInViewport({ ratio: 1 });
+      await expect(message(page)).toHaveValue('Not sent yet');
+      await expect(log(page)).toContainText('Your message has 5 characters.');
+      expect(await state()).toEqual(before);
+      await expectFits(page);
+      await shot(page, 'real-other-account');
+      await button('New chat').click();
+      await button('Send').click();
+      await expect(log(page)).toContainText(`A new chat. Your message has 12 characters. ${REPLY}`);
+      await expect(stop(page)).toHaveCount(0);
+
+      // Back again: the first chat goes on.
+      await core.useAccount('main');
+      await button('Chats (2)').click();
+      await button('hello').first().click();
+      await say(page, 'and now?');
+      await expect(log(page)).toContainText('Still the same chat. Your message has 8 characters.');
+      await expect(stop(page)).toHaveCount(0);
+
+      // The switcher fails while connected.
+      await core.useAccount(null);
+      before = await state();
+      await message(page).fill('Not sent either');
+      await message(page).press('Enter');
+      await expect(p.getByText(NO_ACCOUNT, { exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(p.getByText('Chat is off')).toHaveCount(1);
+      await expect(message(page)).toHaveValue('Not sent either');
+      expect((await core.call('agent.status')).result).toMatchObject({ agents: [{ usable: false, problem: 'blocked-settings', help: NO_ACCOUNT, helpUrl: REFUSAL_URL }] });
+      expect(await state()).toEqual(before);
+      await expectFits(page);
+      await shot(page, 'real-no-account-connected');
+    });
 
     test('Disconnect during a reply ends it; connected again, the chats are there', async ({ page }) => {
       await openConnected(page);

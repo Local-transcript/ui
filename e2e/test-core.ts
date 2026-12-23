@@ -3,7 +3,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { connect, type Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 
 /**
  * A REAL local-transcript-core (`LTCD=<path to ltcd>`) for the browser tests,
@@ -95,10 +95,11 @@ export class TestCore {
         'printf \'{"transcription":[{"offsets":{"from":0,"to":1500},"text":" Hello from the core"}]}\' > "$base.json"\n',
     );
     await chmod(join(root, 'whisper-cli'), 0o755);
-    for (const d of ['models', 'legacy-data', 'legacy-config']) await mkdir(join(root, d));
+    for (const d of ['models', 'legacy-data', 'legacy-config', 'bin']) await mkdir(join(root, d));
     await writeFile(join(root, 'models', 'ggml-base.bin'), 'fake model');
     const core = new TestCore(root);
     await mkdir(join(core.home, '.claude'), { recursive: true });
+    await core.useAccount('main');
     try {
       await core.call('core.hello');
     } catch (err) {
@@ -128,6 +129,9 @@ export class TestCore {
           HOME: this.home,
           USERPROFILE: this.home,
           CLAUDE_CONFIG_DIR: undefined,
+          // Nor its Omarchy account switcher and account list (see `useAccount`).
+          PATH: path('bin') + delimiter + process.env.PATH,
+          XDG_STATE_HOME: path('state'),
           // The sound server's key is found through HOME: without it the core cannot record.
           PULSE_COOKIE: process.env.PULSE_COOKIE ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'pulse', 'cookie'),
           LTC_SOCKET: socket,
@@ -193,11 +197,25 @@ export class TestCore {
     await rm(this.root, { recursive: true, force: true });
   }
 
-  /** Put the fake agent where the core looks for Claude Code. */
-  async installAgent({ old = false } = {}): Promise<void> {
+  /**
+   * Which account a stand-in for Omarchy's switcher says is in use; null: it
+   * fails. The core asks it only after `installAgent({ omarchy: true })`.
+   */
+  async useAccount(id: string | null): Promise<void> {
+    const list = join(this.root, 'state', 'omarchy', 'agents', 'accounts');
+    await mkdir(list, { recursive: true });
+    if (id) await writeFile(join(list, 'claude.json'), JSON.stringify({ active: id, accounts: [] }));
+    const file = join(this.root, 'bin', 'omarchy-agent-account-home');
+    await writeFile(`${file}.new`, `#!/bin/sh\n${id ? 'echo' : 'exit 1'}\n`); // empty: the main folder
+    await chmod(`${file}.new`, 0o755);
+    await rename(`${file}.new`, file);
+  }
+
+  /** Put the fake agent where the core looks for Claude Code. `omarchy`: behind Omarchy's launcher. */
+  async installAgent({ old = false, omarchy = false } = {}): Promise<void> {
     const file = join(this.root, 'claude');
     const script = resolve('e2e/fake-agent.mjs');
-    await writeFile(`${file}.new`, `#!/bin/sh\nFAKE_AGENT_OLD=${old ? 1 : 0} FAKE_AGENT_LOG='${this.root}/agent.log' exec '${process.execPath}' '${script}' "$@"\n`);
+    await writeFile(`${file}.new`, `#!/bin/sh\n${omarchy ? '# stands for: exec omarchy-agent-account-exec claude\n' : ''}FAKE_AGENT_OLD=${old ? 1 : 0} FAKE_AGENT_LOG='${this.root}/agent.log' exec '${process.execPath}' '${script}' "$@"\n`);
     await chmod(`${file}.new`, 0o755);
     await rename(`${file}.new`, file);
   }

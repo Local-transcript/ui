@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BLOCKED_SETTINGS, FakeCore } from '../../e2e/fake-core';
+import { FakeCore, OTHER_ACCOUNT, REFUSALS, type Refusal } from '../../e2e/fake-core';
 import { AgentChat, POLL_MS, UNCLEAR, UNCLEAR_NEW } from './agent-chat';
 import { setCoreMode } from '../platform/core';
 
@@ -466,9 +466,11 @@ describe('an unclear send, and another chat is opened meanwhile', () => {
   });
 });
 
-describe.each(['blocked-settings', 'blocked-company'] as const)('refused: %s', (problem) => {
+describe.each(Object.keys(REFUSALS) as Refusal[])('refused: %s', (kind) => {
+  const { problem } = REFUSALS[kind];
+
   it('before connecting: no error beside it, chats can be read and deleted, "Check again" ends it', async () => {
-    core.agent = problem;
+    core.agent = kind;
     core.addChat('Old', 'a', 'b');
     chat.open();
     await tick();
@@ -485,7 +487,7 @@ describe.each(['blocked-settings', 'blocked-company'] as const)('refused: %s', (
   it('found only on Connect: shown once, from the status', async () => {
     chat.open();
     await tick();
-    core.agent = problem;
+    core.agent = kind;
     await chat.connect('claude-code');
     expect(chat.get()).toMatchObject({ connecting: false, error: null, status: { connected: null, agents: [{ problem }] } });
   });
@@ -496,7 +498,7 @@ describe.each(['blocked-settings', 'blocked-company'] as const)('refused: %s', (
     core.addChat('Newer', 'c', 'd');
     chat.open();
     await tick();
-    core.agent = problem;
+    core.agent = kind;
     await sendText('Hello');
     expect(chat.get()).toMatchObject({
       draft: 'Hello', sending: false, running: null, error: null, status: { connected: 'claude-code', agents: [{ usable: false, problem }] },
@@ -514,13 +516,31 @@ describe.each(['blocked-settings', 'blocked-company'] as const)('refused: %s', (
   });
 });
 
+it('a chat of another Claude account: an ordinary error, nothing is sent, and a new chat works', async () => {
+  core.connected = true;
+  const old = core.addChat('Old', 'a', 'b');
+  core.otherAccount.add(old.id);
+  chat.open();
+  await tick();
+  await sendText('Hello');
+  expect(chat.get()).toMatchObject({ draft: 'Hello', error: OTHER_ACCOUNT, sending: false, running: null, lost: false, status: { agents: [{ usable: true }] } });
+  expect(texts()).toEqual(['a', 'b']);
+  expect(core.count('agent.send')).toBe(1);
+  chat.newChat();
+  expect(chat.get()).toMatchObject({ draft: 'Hello', error: null });
+  await chat.send();
+  expect(chat.get()).toMatchObject({ draft: '', error: null, running: core.running()!.id });
+  expect(old.messages).toHaveLength(2);
+});
+
 it('the refusal is decided by the status, not by the words of the error', async () => {
   core.connected = true;
   chat.open();
   await tick();
-  core.failNext.set('agent.send', BLOCKED_SETTINGS); // gone again when the status is asked
+  const { help } = REFUSALS['blocked-settings'];
+  core.failNext.set('agent.send', help); // gone again when the status is asked
   await sendText('Hello');
-  expect(chat.get()).toMatchObject({ draft: 'Hello', error: BLOCKED_SETTINGS, status: { agents: [{ usable: true }] } });
+  expect(chat.get()).toMatchObject({ draft: 'Hello', error: help, status: { agents: [{ usable: true }] } });
   core.agent = 'blocked-settings';
   core.failNext.set('agent.send', 'Other words.');
   await chat.send();
@@ -599,6 +619,14 @@ it('a core that cannot be reached during a reply: known as lost until it answers
   expect(chat.get()).toMatchObject({ lost: true, error: 'The connection to the core is closed.' });
   await chat.refresh(); // still gone
   expect(chat.get()).toMatchObject({ lost: true, checking: false });
+  // The shell could not start it again; also after Disconnect.
+  for (const text of ['local-transcript-core did not start within 5 s (/run/core.sock).', 'Could not start local-transcript-core (/app/ltcd): not found']) {
+    core.goneText = text;
+    await chat.refresh();
+    expect(chat.get()).toMatchObject({ lost: true, error: text });
+    await chat.disconnect();
+    expect(chat.get()).toMatchObject({ lost: true, error: text, disconnecting: false });
+  }
   core.gone = false;
   await chat.refresh();
   expect(chat.get()).toMatchObject({ lost: false, error: null, running: core.running()!.id });
