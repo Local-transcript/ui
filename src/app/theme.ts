@@ -1,8 +1,8 @@
 /**
- * Appearance (Settings → Appearance): brand + accent colour, shadow depth,
- * halftone texture and motion. Stored as one JSON pref (`appearance`) and
- * applied as CSS variables / classes on <html>, overriding the defaults in
- * styles.css :root. Pure helpers are exported for tests.
+ * The older appearance setting: brand + accent colour, shadow depth, halftone
+ * dots and motion, one JSON pref (`appearance`). A core without looks still
+ * uses it; look.ts turns it into a look and draws it. Also the swatches and
+ * the colour helpers.
  */
 import { getPref, setPref } from '../platform/prefs';
 
@@ -67,20 +67,25 @@ export function mix(hex: string, target: number, k: number): string {
 function luminance(hex: string): number {
   const c = [0, 1, 2].map((i) => {
     const v = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
-    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
   });
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
 
+/** How strongly two `#rrggbb` colours differ, 1 to 21, not rounded. */
+export function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a), luminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
 /** The text colour (black or white) with the best contrast on `hex`, and its ratio. */
 export function textOn(hex: string): { color: '#000000' | '#ffffff'; ratio: number } {
-  const l = luminance(hex);
-  const onBlack = (l + 0.05) / 0.05;
-  const onWhite = 1.05 / (l + 0.05);
+  const onBlack = contrast(hex, '#000000');
+  const onWhite = contrast(hex, '#ffffff');
   return onBlack >= onWhite ? { color: '#000000', ratio: onBlack } : { color: '#ffffff', ratio: onWhite };
 }
 
-/** CSS variables for an appearance (brand-derived dots/wash, text on the accent). */
+/** Runtime values retained for an older core, and for the pre-look settings UI. */
 export function themeVars(a: Appearance): Record<string, string> {
   const brand = a.brand.toLowerCase();
   const isDefault = brand === DEFAULT_APPEARANCE.brand;
@@ -92,6 +97,13 @@ export function themeVars(a: Appearance): Record<string, string> {
     '--on-hot': textOn(a.accent).color,
     '--sk': `${a.depth}px`,
   };
+}
+
+/** Compatibility path for an older core that has no `look.*` methods. */
+export function applyAppearance(a: Appearance, root: HTMLElement = document.documentElement): void {
+  for (const [k, v] of Object.entries(themeVars(a))) root.style.setProperty(k, v);
+  root.classList.toggle('noht', !a.halftone);
+  root.classList.toggle('still', !a.motion);
 }
 
 export function normalizeAppearance(raw: unknown): Appearance {
@@ -114,13 +126,6 @@ export function loadAppearance(): Appearance {
   }
 }
 
-export function applyAppearance(a: Appearance, root: HTMLElement = document.documentElement): void {
-  for (const [k, v] of Object.entries(themeVars(a))) root.style.setProperty(k, v);
-  root.classList.toggle('noht', !a.halftone);
-  root.classList.toggle('still', !a.motion);
-}
-
 export function saveAppearance(a: Appearance): void {
   setPref(PREF, JSON.stringify(a));
-  applyAppearance(a);
 }

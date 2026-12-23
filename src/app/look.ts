@@ -1,0 +1,258 @@
+/**
+ * A look: how the whole app is drawn, as data (colours, corners, frames,
+ * shadow, spacing, capitals, dots, motion, fonts). The core keeps the look,
+ * checks every change and owns the ready-made ones; this file knows the
+ * format, the standard look, and is the only place that turns a look into CSS
+ * values on <html>. Reading is tolerant: a missing or unknown value is the
+ * standard one.
+ */
+import { DEFAULT_APPEARANCE, contrast, isHex, mix, textOn, type Appearance } from './theme';
+import { coreCall } from '../platform/core';
+
+export const STANDARD_COLOURS = {
+  page: '#ffffff', // behind everything
+  surface: '#ffffff', // cards, menus, buttons
+  panel: '#eeedef', // grey areas
+  field: '#ffffff', // inside of inputs and lists
+  fieldLine: '#000000', // their frame
+  wash: '#fff3f6', // focused input, active line, warnings
+  text: '#000000',
+  muted: '#5c5a60', // secondary text
+  faint: '#8a8790', // placeholder and disabled text
+  link: '#c2185b', // links, times, errors
+  line: '#000000', // frames
+  rule: '#d6d3d9', // thin lines between rows
+  bar: '#000000', // title bars, footer, recording screen
+  onBar: '#ffffff',
+  onBarSoft: '#d8d6db', // secondary text on bar and selected
+  barMark: '#f48ca8', // marks and small labels on bar and selected
+  selected: '#000000', // active tab, chosen card
+  onSelected: '#ffffff',
+  button: '#000000', // strong button, ticked box
+  onButton: '#ffffff',
+  brand: '#f48ca8', // page heads, hovered rows
+  onBrand: '#000000',
+  accent: '#ff4e7e', // the one main action, REC lamp, focus ring
+  onAccent: '#000000',
+  dots: '#d6336c', // dots on brand
+  dotsQuiet: '#c9c6cc', // dots on panel, unplayed part of the wave
+};
+export type LookColour = keyof typeof STANDARD_COLOURS;
+export const LOOK_COLOURS = Object.keys(STANDARD_COLOURS) as LookColour[];
+
+export const TITLE_FONTS = ['archivo', 'jetbrains', 'system', 'system-serif', 'system-mono'] as const;
+export const TEXT_FONTS = ['jetbrains', 'system', 'system-serif', 'system-mono'] as const;
+type TitleFont = (typeof TITLE_FONTS)[number];
+type TextFont = (typeof TEXT_FONTS)[number];
+
+export interface Look {
+  format: 1;
+  base: 'light' | 'dark';
+  colors: Record<LookColour, string>;
+  corners: number;
+  frame: number;
+  shadow: { kind: 'hard' | 'soft' | 'none'; depth: number; color: string };
+  spacing: number;
+  caps: boolean;
+  dots: boolean;
+  motion: boolean;
+  fonts: { titles: TitleFont; text: TextFont };
+}
+
+/** Part of a look, as sent to change it. */
+export type LookChanges = Partial<Omit<Look, 'format' | 'colors' | 'shadow' | 'fonts'>> & {
+  colors?: Partial<Look['colors']>;
+  shadow?: Partial<Look['shadow']>;
+  fonts?: Partial<Look['fonts']>;
+};
+
+export const STANDARD_LOOK: Look = {
+  format: 1,
+  base: 'light',
+  colors: STANDARD_COLOURS,
+  corners: 0,
+  frame: 2,
+  shadow: { kind: 'hard', depth: 1, color: '#000000' },
+  spacing: 1,
+  caps: true,
+  dots: true,
+  motion: true,
+  fonts: { titles: 'archivo', text: 'jetbrains' },
+};
+
+type Raw = Record<string, unknown>;
+const record = (v: unknown): Raw => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Raw) : {});
+const colour = (v: unknown, or: string): string => (typeof v === 'string' && isHex(v) ? v.toLowerCase() : or);
+const within = (v: unknown, min: number, max: number, or: number): number =>
+  typeof v === 'number' && v >= min && v <= max ? v : or;
+const oneOf = <T,>(v: unknown, all: readonly T[], or: T): T => (all.includes(v as T) ? (v as T) : or);
+const yesNo = (v: unknown, or: boolean): boolean => (typeof v === 'boolean' ? v : or);
+
+/** Whatever came in, as a complete look. */
+export function readLook(raw: unknown): Look {
+  const v = record(raw);
+  const [colors, shadow, fonts] = [record(v.colors), record(v.shadow), record(v.fonts)];
+  const s = STANDARD_LOOK;
+  return {
+    format: 1,
+    base: oneOf(v.base, ['light', 'dark'] as const, s.base),
+    colors: Object.fromEntries(LOOK_COLOURS.map((k) => [k, colour(colors[k], s.colors[k])])) as Look['colors'],
+    corners: within(v.corners, 0, 20, s.corners),
+    frame: within(v.frame, 1, 4, s.frame),
+    shadow: {
+      kind: oneOf(shadow.kind, ['hard', 'soft', 'none'] as const, s.shadow.kind),
+      depth: within(shadow.depth, 0, 2, s.shadow.depth),
+      color: colour(shadow.color, s.shadow.color),
+    },
+    spacing: within(v.spacing, 0.8, 1.25, s.spacing),
+    caps: yesNo(v.caps, s.caps),
+    dots: yesNo(v.dots, s.dots),
+    motion: yesNo(v.motion, s.motion),
+    fonts: { titles: oneOf(fonts.titles, TITLE_FONTS, s.fonts.titles), text: oneOf(fonts.text, TEXT_FONTS, s.fonts.text) },
+  };
+}
+
+/** `look` with `changes` written over it. */
+export function withChanges(look: Look, changes: LookChanges): Look {
+  return {
+    ...look,
+    ...changes,
+    colors: { ...look.colors, ...changes.colors },
+    shadow: { ...look.shadow, ...changes.shadow },
+    fonts: { ...look.fonts, ...changes.fonts },
+  };
+}
+
+/** The older `appearance` setting as a look; it draws exactly what it always drew. */
+export function fromAppearance(a: Appearance): Look {
+  const brand = a.brand.toLowerCase();
+  const own = brand !== DEFAULT_APPEARANCE.brand && { brand, barMark: brand, dots: mix(brand, 0, 0.38), wash: mix(brand, 255, 0.9) };
+  return withChanges(STANDARD_LOOK, {
+    colors: { ...own, accent: a.accent.toLowerCase(), onAccent: textOn(a.accent).color },
+    shadow: { depth: a.depth },
+    dots: a.halftone,
+    motion: a.motion,
+  });
+}
+
+// ----------------------------------------------------------------- drawing
+
+/** A font with its own weights: titles, titles inside a row, then semi, bold, heavy text. */
+const FONTS: Record<TitleFont, { stack: string; title: number; text: [number, number, number] }> = {
+  archivo: { stack: '', title: 400, text: [600, 700, 800] },
+  jetbrains: { stack: 'var(--font-mono)', title: 800, text: [600, 700, 800] },
+  system: { stack: '"Adwaita Sans", "Segoe UI", "Noto Sans", "Helvetica Neue", system-ui, sans-serif', title: 600, text: [500, 600, 600] },
+  'system-serif': { stack: 'ui-serif, Georgia, "Noto Serif", "Times New Roman", serif', title: 700, text: [600, 700, 700] },
+  'system-mono': { stack: 'ui-monospace, "Adwaita Mono", Consolas, Menlo, "Noto Sans Mono", monospace', title: 700, text: [600, 700, 700] },
+};
+
+const SPACES = { '2xs': 4, xs: 6, sm: 8, md: 12, lg: 16, xl: 18, '2xl': 24, '3xl': 32, section: 48 };
+const SHADOWS = { xs: 3, sm: 4, md: 5, lg: 7, xl: 9, stop: 6 };
+
+/** The colour of `--name` for each colour of a look. */
+const TOKEN: Record<LookColour, string> = {
+  page: '--page', surface: '--paper', panel: '--panel', field: '--field', fieldLine: '--field-line', wash: '--pink-wash',
+  text: '--ink', muted: '--mute', faint: '--faint', link: '--berry', line: '--frame', rule: '--rule',
+  bar: '--bar', onBar: '--on-bar', onBarSoft: '--ink-soft', barMark: '--bar-mark', selected: '--selected', onSelected: '--on-selected',
+  button: '--button', onButton: '--on-button', brand: '--pink', onBrand: '--on-brand', accent: '--hot', onAccent: '--on-hot',
+  dots: '--pink-deep', dotsQuiet: '--rule-deep',
+};
+
+/** Colours that the older settings could already change; alone they do not make "own colours". */
+const TINTS: ReadonlySet<LookColour> = new Set(['brand', 'accent', 'wash', 'dots', 'barMark', 'onBrand', 'onAccent']);
+
+const px = (n: number): string => `${Math.round(n * 100) / 100}px`;
+
+/** The arrow of a list, in the colour of title-bar text on a block in the bar's colour. */
+const arrow = (hex: string): string =>
+  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23${hex.slice(1)}' stroke-width='2.2'/%3E%3C/svg%3E")`;
+
+/**
+ * The CSS values and classes of a look. A value that is the style sheet's own
+ * is left out where it depends on others (spacing, fonts, frames, shadows), so
+ * the standard look is the style sheet itself.
+ */
+export function lookStyle(look: Look): { vars: Record<string, string>; classes: string[] } {
+  const c = look.colors;
+  const vars: Record<string, string> = { 'color-scheme': look.base };
+  for (const name of LOOK_COLOURS) vars[TOKEN[name]] = c[name];
+  // Frames of controls on a title bar, where the usual line would not be seen.
+  vars['--bar-line'] = contrast(c.line, c.bar) >= 1.5 ? c.line : c.onBar;
+  vars['--select-block'] = c.bar;
+  vars['--select-arrow'] = arrow(c.onBar);
+
+  if (look.corners) {
+    vars['--corner'] = px(look.corners);
+    vars['--corner-sm'] = px(Math.round(look.corners * 0.7));
+  }
+  if (look.frame !== 2) {
+    vars['--frame-w'] = px(look.frame);
+    vars['--small-w'] = px(Math.min(look.frame, 2));
+    vars['--thin-w'] = px(Math.min(look.frame, 1.5));
+    if (look.frame < 2) Object.assign(vars, { '--edge': px(look.frame * 3), '--edge-sm': '3px', '--edge-xs': '2px' });
+  }
+
+  const { kind, depth, color } = look.shadow;
+  vars['--shadow'] = color;
+  vars['--sk'] = px(depth);
+  if (kind !== 'hard') {
+    for (const [name, n] of Object.entries(SHADOWS)) {
+      vars[`--sh-${name}`] = kind === 'none' ? '0 0 #0000' : `0 ${px((n * depth) / 2)} ${px(n * 4 * depth)} ${color}40`;
+    }
+    vars['--sh-focus'] = `0 0 0 2px ${c.accent}`;
+  }
+
+  if (look.spacing !== 1) for (const [name, n] of Object.entries(SPACES)) vars[`--space-${name}`] = px(n * look.spacing);
+  if (!look.caps) vars['--caps'] = 'none';
+  const [titles, text] = [FONTS[look.fonts.titles], FONTS[look.fonts.text]];
+  if (look.fonts.titles !== 'archivo') {
+    vars['--font-display'] = titles.stack;
+    vars['--display-weight'] = vars['--display-weight-in'] = String(titles.title);
+  }
+  if (look.fonts.text !== 'jetbrains') {
+    vars['--font-text'] = text.stack;
+    ['semi', 'bold', 'heavy'].forEach((name, i) => (vars[`--weight-${name}`] = String(text.text[i])));
+  }
+
+  const classes = [
+    !look.dots && 'noht no-dots',
+    !look.motion && 'still',
+    !look.caps && 'no-caps',
+    kind !== 'hard' && 'no-jump',
+    c.bar === c.surface && 'quiet-bar',
+    LOOK_COLOURS.some((k) => !TINTS.has(k) && c[k] !== STANDARD_COLOURS[k]) && 'own-colours',
+  ].flatMap((x) => (x ? x.split(' ') : []));
+  return { vars, classes };
+}
+
+const CLASSES = ['noht', 'no-dots', 'still', 'no-caps', 'no-jump', 'quiet-bar', 'own-colours'];
+let drawn: string[] = [];
+
+/**
+ * Draw the app in this look. `converted` = made from the older setting, where
+ * "dots off" always left the dots of title bars, tool heads and the desk.
+ */
+export function applyLook(look: Look, converted = false, root: HTMLElement = document.documentElement): void {
+  const { vars, classes } = lookStyle(look);
+  for (const name of drawn) if (!(name in vars)) root.style.removeProperty(name);
+  for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+  drawn = Object.keys(vars);
+  for (const name of CLASSES) root.classList.toggle(name, classes.includes(name) && !(converted && name === 'no-dots'));
+}
+
+/** Load the core-owned look before first paint. Older cores keep today's setting. */
+export async function loadAndApplyLook(legacy: Appearance, coreAvailable: boolean): Promise<boolean> {
+  if (!coreAvailable) {
+    applyLook(fromAppearance(legacy), true);
+    return false;
+  }
+  try {
+    const result = await coreCall<{ look: Look }>('look.get');
+    applyLook(readLook(result.look));
+    return true;
+  } catch {
+    // A compatible chat core may predate look actions. Preserve its old UI.
+    applyLook(fromAppearance(legacy), true);
+    return false;
+  }
+}
