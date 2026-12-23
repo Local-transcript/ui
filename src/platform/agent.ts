@@ -15,7 +15,8 @@ export interface AgentInfo {
   version: string | null;
   /** Found, and it can be limited to chatting. */
   usable: boolean;
-  problem: 'not-found' | 'too-old' | 'error' | null;
+  /** `blocked-*`: settings on this computer could give it more than chat, or another receiver. */
+  problem: 'not-found' | 'too-old' | 'error' | 'blocked-settings' | 'blocked-company' | null;
   /** What to do about `problem`, for people. */
   help: string | null;
   helpUrl: string | null;
@@ -63,6 +64,8 @@ const DELETE_MS = 60_000;
 export const agentApi = {
   status: (limit = CHECK_MS) => within(limit, coreCall<AgentStatus>('agent.status')),
   connect: (agent: string) => within(CHECK_MS, coreCall<AgentStatus>('agent.connect', { agent })),
+  /** Stops a running reply; the chats stay. */
+  disconnect: () => within(CHECK_MS, coreCall<AgentStatus>('agent.disconnect')),
   chats: () => within(QUICK_MS, coreCall<ChatSummary[]>('agent.chats')),
   chat: (chatId: string) => within(QUICK_MS, coreCall<Chat>('agent.chat', { chatId })),
   /** Answers at once; the reply grows in `chat`. No `chatId` = a new chat. */
@@ -82,6 +85,11 @@ export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Settings keep this agent from running. Its chats can still be read and deleted. */
+export function isBlocked(agent: AgentInfo): boolean {
+  return agent.problem === 'blocked-settings' || agent.problem === 'blocked-company';
+}
+
 /** A core from before `agent.*`. */
 export function isOldCore(err: unknown): boolean {
   return /^unknown method/i.test(errorText(err));
@@ -90,4 +98,9 @@ export function isOldCore(err: unknown): boolean {
 /** The core may have done the call, or not: it never answered, or stopped in the middle. */
 export function isUnclear(err: unknown): boolean {
   return err instanceof NoAnswer || errorText(err) === 'The core closed the connection.';
+}
+
+/** The core could not be reached, so nothing is known about a reply it was writing. */
+export function isUnreachable(err: unknown): boolean {
+  return isUnclear(err) || errorText(err) === 'The connection to the core is closed.';
 }

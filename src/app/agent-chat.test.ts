@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeCore } from '../../e2e/fake-core';
-import { AgentChat, POLL_MS, UNCLEAR } from './agent-chat';
+import { BLOCKED_SETTINGS, FakeCore } from '../../e2e/fake-core';
+import { AgentChat, POLL_MS, UNCLEAR, UNCLEAR_NEW } from './agent-chat';
 import { setCoreMode } from '../platform/core';
 
 let core: FakeCore;
@@ -392,4 +392,220 @@ describe('a core from before chat', () => {
     await tick(1_000);
     expect(chat.get().phase).toBe('ready');
   });
+});
+
+describe('an unclear send, and another chat is opened meanwhile', () => {
+  let a: string;
+  let b: string;
+  beforeEach(async () => {
+    core.connected = true;
+    a = core.addChat('A', 'question', 'answer').id;
+    b = core.addChat('B', 'Hello', 'old answer').id;
+    chat.open();
+    await tick();
+  });
+  /** The send ends without an answer; `done`: the core has the message. */
+  function lose(done: boolean): void {
+    const call = core.call.bind(core);
+    core.call = async (m, p) => {
+      if (m !== 'agent.send') return call(m, p);
+      if (done) await call(m, p);
+      else core.calls.push({ method: m, params: p ?? {}, at: 0 });
+      return new Promise(() => undefined);
+    };
+  }
+  async function sendThenOpenB(from: string | null): Promise<void> {
+    if (from) await chat.openChat(from);
+    else chat.newChat();
+    chat.setDraft('Hello');
+    void chat.send();
+    await tick(3_000);
+    void chat.openChat(b);
+    await tick(40_000);
+    expect(core.count('agent.send')).toBe(1);
+    expect(chat.get()).toMatchObject({ sending: false, chatId: b });
+    expect(texts()).toEqual(['Hello', 'old answer']);
+  }
+
+  it.each(['A', 'new'])('the same old words there do not count as sent, from: %s', async (from) => {
+    lose(false);
+    await sendThenOpenB(from === 'A' ? a : null);
+    expect(chat.get().draft).toBe('Hello');
+    expect(chat.get().error).toBe(from === 'A'
+      ? 'It is unclear whether your message to the chat "A" was sent. Look at that chat before you send it again.'
+      : UNCLEAR_NEW);
+  });
+
+  it.each(['A', 'new'])('a message that did arrive is found where it was sent to, from: %s', async (from) => {
+    lose(true);
+    await sendThenOpenB(from === 'A' ? a : null);
+    expect(chat.get()).toMatchObject({ draft: '', error: null, running: core.running()!.id });
+  });
+
+  it('for a new chat, an older one the app did not know yet does not count', async () => {
+    chat.newChat();
+    core.addChat('From the terminal', 'Hello', 'x');
+    await tick(1_000);
+    lose(false);
+    chat.setDraft('Hello');
+    void chat.send();
+    await tick(40_000);
+    expect(chat.get()).toMatchObject({ draft: 'Hello', error: UNCLEAR, chatId: null });
+  });
+
+  it('a chat deleted meanwhile is still named', async () => {
+    lose(false);
+    await chat.openChat(a);
+    chat.setDraft('Hello');
+    void chat.send();
+    await tick(1_000);
+    await chat.remove(a);
+    await tick(40_000);
+    expect(chat.get().draft).toBe('Hello');
+    expect(chat.get().error).toContain('to the chat "A"');
+  });
+});
+
+describe.each(['blocked-settings', 'blocked-company'] as const)('refused: %s', (problem) => {
+  it('before connecting: no error beside it, chats can be read and deleted, "Check again" ends it', async () => {
+    core.agent = problem;
+    core.addChat('Old', 'a', 'b');
+    chat.open();
+    await tick();
+    expect(chat.get()).toMatchObject({ error: null, status: { connected: null, agents: [{ usable: false, problem }] } });
+    expect(texts()).toEqual(['a', 'b']);
+    await chat.remove(core.chats[0]!.id);
+    expect(core.chats).toEqual([]);
+    core.agent = 'ok';
+    await chat.refresh();
+    await chat.connect('claude-code');
+    expect(chat.get()).toMatchObject({ error: null, status: { connected: 'claude-code' } });
+  });
+
+  it('found only on Connect: shown once, from the status', async () => {
+    chat.open();
+    await tick();
+    core.agent = problem;
+    await chat.connect('claude-code');
+    expect(chat.get()).toMatchObject({ connecting: false, error: null, status: { connected: null, agents: [{ problem }] } });
+  });
+
+  it('while connected: nothing is sent, the text stays, the chats still work', async () => {
+    core.connected = true;
+    core.addChat('Older', 'a', 'b');
+    core.addChat('Newer', 'c', 'd');
+    chat.open();
+    await tick();
+    core.agent = problem;
+    await sendText('Hello');
+    expect(chat.get()).toMatchObject({
+      draft: 'Hello', sending: false, running: null, error: null, status: { connected: 'claude-code', agents: [{ usable: false, problem }] },
+    });
+    expect(texts()).toEqual(['c', 'd']);
+    expect(core.calls.slice(-4).map((c) => c.method)).toContain('agent.status');
+    await chat.openChat(core.chats[1]!.id);
+    expect(texts()).toEqual(['a', 'b']);
+    await chat.remove(core.chats[1]!.id);
+    expect(chat.get().chats.map((c) => c.title)).toEqual(['Newer']);
+    core.agent = 'ok';
+    await chat.refresh();
+    await chat.send();
+    expect(core.running()!.messages[0]!.text).toBe('Hello');
+  });
+});
+
+it('the refusal is decided by the status, not by the words of the error', async () => {
+  core.connected = true;
+  chat.open();
+  await tick();
+  core.failNext.set('agent.send', BLOCKED_SETTINGS); // gone again when the status is asked
+  await sendText('Hello');
+  expect(chat.get()).toMatchObject({ draft: 'Hello', error: BLOCKED_SETTINGS, status: { agents: [{ usable: true }] } });
+  core.agent = 'blocked-settings';
+  core.failNext.set('agent.send', 'Other words.');
+  await chat.send();
+  expect(chat.get()).toMatchObject({ draft: 'Hello', error: null, status: { agents: [{ problem: 'blocked-settings' }] } });
+});
+
+describe('Disconnect', () => {
+  beforeEach(async () => {
+    core.connected = true;
+    core.addChat('Old', 'a', 'b');
+    chat.open();
+    await tick();
+  });
+
+  it.each([false, true])('returns to the Connect view and keeps the chats; during a reply: %s', async (reply) => {
+    if (reply) {
+      await sendText('Go');
+      core.write('Half');
+    }
+    chat.setDraft('not sent');
+    await chat.disconnect();
+    expect(chat.get()).toMatchObject({ disconnecting: false, running: null, error: null, draft: 'not sent', status: { connected: null } });
+    expect(core.running()).toBeUndefined();
+    const calls = core.calls.length;
+    await tick(5_000);
+    expect(core.calls.length).toBe(calls);
+    await chat.connect('claude-code');
+    expect(texts()).toEqual(reply ? ['a', 'b', 'Go', 'Half'] : ['a', 'b']);
+    if (reply) expect(chat.get().chat!.messages.at(-1)!.state).toBe('stopped');
+  });
+
+  it('is asked once, and nothing is sent meanwhile', async () => {
+    core.delay.set('agent.disconnect', 1_000);
+    void chat.disconnect();
+    void chat.disconnect();
+    await sendText('Hello');
+    await tick(1_000);
+    expect(core.count('agent.disconnect')).toBe(1);
+    expect(core.count('agent.send')).toBe(0);
+    expect(chat.get()).toMatchObject({ draft: 'Hello', status: { connected: null } });
+  });
+
+  it('an older status check does not undo it', async () => {
+    core.delay.set('agent.chats', 500);
+    void chat.refresh(); // knows "connected", waits for the list
+    await tick(100);
+    core.delay.clear();
+    await chat.disconnect();
+    await tick(1_000);
+    expect(chat.get()).toMatchObject({ checking: false, status: { connected: null } });
+  });
+
+  it('a lost answer: the status decides; a real failure is shown', async () => {
+    core.failNext.set('agent.disconnect', 'No.');
+    await chat.disconnect();
+    expect(chat.get()).toMatchObject({ error: 'No.', disconnecting: false, status: { connected: 'claude-code' } });
+    const call = core.call.bind(core);
+    core.call = async (m, p) => {
+      const answer = await call(m, p);
+      if (m === 'agent.disconnect') throw 'The core closed the connection.';
+      return answer;
+    };
+    await chat.disconnect();
+    expect(chat.get()).toMatchObject({ error: null, status: { connected: null } });
+  });
+});
+
+it('a core that cannot be reached during a reply: known as lost until it answers', async () => {
+  core.connected = true;
+  chat.open();
+  await tick();
+  await sendText('Go');
+  expect(chat.get().lost).toBe(false);
+  core.gone = true;
+  await tick(POLL_MS * 6);
+  expect(chat.get()).toMatchObject({ lost: true, error: 'The connection to the core is closed.' });
+  await chat.refresh(); // still gone
+  expect(chat.get()).toMatchObject({ lost: true, checking: false });
+  core.gone = false;
+  await chat.refresh();
+  expect(chat.get()).toMatchObject({ lost: false, error: null, running: core.running()!.id });
+  // A Stop that was lost: the next answer about the reply takes the error away.
+  core.failNext.set('agent.stop', 'The core closed the connection.');
+  await chat.stop();
+  expect(chat.get().lost).toBe(true);
+  await tick(POLL_MS);
+  expect(chat.get()).toMatchObject({ lost: false, error: null, running: core.running()!.id });
 });

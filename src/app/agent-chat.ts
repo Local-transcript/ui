@@ -6,7 +6,7 @@
  * - The app has no event stream: `agent.chat` is asked every 250 ms, only
  *   while the panel is open and a reply is being written.
  */
-import { agentApi, errorText, isOldCore, isUnclear, type AgentApi, type AgentStatus, type Chat, type ChatSummary } from '../platform/agent';
+import { agentApi, errorText, isBlocked, isOldCore, isUnclear, isUnreachable, type AgentApi, type AgentStatus, type Chat, type ChatSummary } from '../platform/agent';
 import { isCoreApp } from '../platform/core';
 
 export const POLL_MS = 250;
@@ -18,6 +18,7 @@ const RESTART_STEP_MS = 500;
 /** For one question during a restart: the first one may get lost with the old core. */
 const RESTART_TRY_MS = 5_000;
 export const UNCLEAR = 'It is unclear whether your message was sent. Look at the chat before you send it again.';
+export const UNCLEAR_NEW = 'It is unclear whether your message to a new chat was sent. Look at the list of chats before you send it again.';
 
 export interface ChatState {
   open: boolean;
@@ -25,6 +26,7 @@ export interface ChatState {
   /** A status check is on its way ("Check again"). */
   checking: boolean;
   connecting: boolean;
+  disconnecting: boolean;
   /** Replacing a core that is too old: running, refused (busy), or no help. */
   restart: null | 'working' | 'busy' | 'still-old';
   status: AgentStatus | null;
@@ -39,12 +41,14 @@ export interface ChatState {
   sending: boolean;
   stopping: boolean;
   error: string | null;
+  /** `error` says the core cannot be reached: a running reply is not known to go on. */
+  lost: boolean;
   note: string | null;
 }
 
 const INITIAL: ChatState = {
-  open: false, phase: 'idle', checking: false, connecting: false, restart: null, status: null, chats: [], chatId: null,
-  chat: null, running: null, draft: '', sending: false, stopping: false, error: null, note: null,
+  open: false, phase: 'idle', checking: false, connecting: false, disconnecting: false, restart: null, status: null, chats: [],
+  chatId: null, chat: null, running: null, draft: '', sending: false, stopping: false, error: null, lost: false, note: null,
 };
 
 export class AgentChat {
@@ -75,7 +79,7 @@ export class AgentChat {
   get = (): ChatState => this.state;
 
   private set(patch: Partial<ChatState>): void {
-    this.state = { ...this.state, ...patch };
+    this.state = { ...this.state, ...('error' in patch ? { lost: false } : {}), ...patch };
     this.listeners.forEach((l) => l());
   }
 
@@ -95,40 +99,78 @@ export class AgentChat {
     this.set({ draft });
   }
 
-  /** Ask for the status and, when connected, the chats. */
-  async refresh(): Promise<void> {
-    if (!this.hasCore()) return this.set({ phase: 'no-core' });
+  /** Ask for the status and, when connected, the chats. An error stays until there is an answer. False: there was none. */
+  async refresh(): Promise<boolean> {
+    if (!this.hasCore()) {
+      this.set({ phase: 'no-core' });
+      return false;
+    }
     const turn = ++this.refreshes;
-    this.set({ checking: true, error: null, phase: this.state.phase === 'idle' ? 'loading' : this.state.phase });
+    this.set({ checking: true, phase: this.state.phase === 'idle' ? 'loading' : this.state.phase });
     try {
       const status = await this.api.status();
       if (turn === this.refreshes) await this.show(status);
+      return true;
     } catch (err) {
       if (turn === this.refreshes) this.failed(err);
+      return false;
     } finally {
       if (turn === this.refreshes) this.set({ checking: false });
     }
   }
 
   async connect(agent: string): Promise<void> {
-    if (this.state.connecting) return;
-    this.refreshes++; // an older status check must not undo this
-    this.set({ connecting: true, checking: false, error: null });
+    if (this.state.connecting || this.state.disconnecting) return;
+    this.set({ connecting: true, error: null, note: null });
     try {
-      await this.show(await this.api.connect(agent));
+      await this.change(this.api.connect(agent));
     } catch (err) {
-      this.failed(err);
+      const known = await this.refresh();
+      const connected = this.state.status?.connected === agent;
+      if (!known || (!connected && !this.problem(agent))) this.failed(err);
     } finally {
       this.set({ connecting: false });
     }
   }
 
+  /** Back to the Connect view. The core stops a running reply and keeps the chats. */
+  async disconnect(): Promise<void> {
+    if (this.state.connecting || this.state.disconnecting) return;
+    this.set({ disconnecting: true, error: null, note: null });
+    try {
+      await this.change(this.api.disconnect());
+    } catch (err) {
+      const known = await this.refresh();
+      if (!known || this.state.status?.connected) this.failed(err);
+    } finally {
+      this.set({ disconnecting: false });
+    }
+  }
+
+  /** Show the status after a change. A status asked for before the answer must not undo it. */
+  private async change(call: Promise<AgentStatus>): Promise<void> {
+    this.refreshes++;
+    this.set({ checking: false });
+    const status = await call;
+    this.refreshes++;
+    this.set({ checking: false });
+    await this.show(status);
+  }
+
+  /** The panel already shows why this agent cannot be used. */
+  private problem(agent: string | null | undefined): boolean {
+    return this.state.status?.agents.some((a) => a.id === agent && !a.usable) ?? false;
+  }
+
   private async show(status: AgentStatus): Promise<void> {
-    const chats = status.connected ? await this.list() : [];
+    const turn = this.refreshes;
+    const readable = status.connected !== null || status.agents.some(isBlocked);
+    const chats = readable ? await this.list() : [];
+    if (turn !== this.refreshes) return;
     if (!this.picked) this.set({ chatId: chats[0]?.id ?? null });
-    this.picked = status.connected !== null;
+    this.picked = status.connected !== null || chats.length > 0;
     this.failedPolls = 0;
-    this.set({ status, phase: 'ready', restart: null });
+    this.set({ status, phase: 'ready', restart: null, error: null });
     this.setChats(chats);
     const { chatId } = this.state;
     if (chatId) await this.loadShown(chatId);
@@ -160,7 +202,7 @@ export class AgentChat {
   /** What went wrong, on the view it belongs to. */
   private failed(err: unknown): void {
     if (isOldCore(err)) this.set({ phase: 'old-core', error: null });
-    else this.set({ error: errorText(err), ...(this.state.status ? {} : { phase: 'error' as const }) });
+    else this.set({ error: errorText(err), lost: isUnreachable(err), ...(this.state.status ? {} : { phase: 'error' as const }) });
   }
 
   private async loadShown(id: string): Promise<void> {
@@ -180,6 +222,7 @@ export class AgentChat {
     this.set({
       ...(this.state.chatId === id ? { chat } : {}),
       ...(chat.running ? { running: id } : ended ? { running: null, error: null } : {}),
+      ...(this.state.lost ? { error: null } : {}), // it can be reached again
     });
     this.schedule();
     if (ended && this.state.open) await this.refreshChats(); // its title and place in the list
@@ -205,7 +248,10 @@ export class AgentChat {
       this.failedPolls = 0;
     } catch (err) {
       // Deleted meanwhile: nothing to report.
-      if (this.state.running === id && ++this.failedPolls >= POLL_TRIES) this.failed(err);
+      if (this.state.running === id && ++this.failedPolls >= POLL_TRIES) {
+        this.failed(err);
+        if (this.state.error) this.set({ lost: true });
+      }
     } finally {
       this.polling = false;
       this.schedule();
@@ -224,9 +270,10 @@ export class AgentChat {
   }
 
   async send(): Promise<void> {
-    const { draft, chatId, chat, chats, sending, running } = this.state;
+    const { draft, chatId, chat, chats, sending, running, disconnecting, status } = this.state;
     const text = draft.trim();
-    if (!text || sending || running) return;
+    if (!text || sending || running || disconnecting) return;
+    const startedAt = Date.now();
     this.set({ sending: true, error: null, note: null });
     try {
       const sent = await this.api.send(text, chatId);
@@ -256,22 +303,48 @@ export class AgentChat {
     } catch (err) {
       // Never sent again from here. The message stays in the field. Another
       // reply may be running, or the agent may be gone: look again, then say
-      // why it was not sent.
-      await this.refresh();
-      let message: string | null = errorText(err);
+      // why it was not sent, unless the panel already does.
+      const known = await this.refresh();
+      let message = this.problem(status?.connected) ? null : errorText(err);
       if (isUnclear(err)) {
-        // Show what the core has; a new chat may be there now.
-        const added = chatId ? undefined : this.state.chats.find((c) => !chats.some((k) => k.id === c.id));
-        if (added && this.state.chatId === null) await this.openChat(added.id);
-        const isNew = (id: string): boolean => (chat ? !chat.messages.some((m) => m.id === id) : !chatId);
-        const sent = this.state.chat?.messages.some((m) => m.role === 'user' && m.text === text && isNew(m.id));
-        if (sent && this.state.draft === draft) this.set({ draft: '' });
-        message = sent ? null : UNCLEAR;
+        const at = known ? await this.findSent(text, chatId, chat, chats, startedAt) : null;
+        if (at) {
+          if (this.state.draft === draft) this.set({ draft: '' });
+          if (!chatId && this.state.chatId === null && this.state.status?.connected) await this.openChat(at);
+        }
+        message = at ? null : this.unclear(chatId, chats);
       }
       if (message && this.state.phase === 'ready') this.set({ error: message });
     } finally {
       this.set({ sending: false });
     }
+  }
+
+  /**
+   * After an unclear send: the chat that has the message, looked for only where
+   * it was sent to. The user may have opened another chat with the same words.
+   */
+  private async findSent(text: string, chatId: string | null, before: Chat | null, chats: ChatSummary[], startedAt: number): Promise<string | null> {
+    if (chatId && !before) return null; // its older messages are not known
+    const old = new Set(before?.messages.map((m) => m.id));
+    try {
+      const places = chatId
+        ? [chatId]
+        : (await this.api.chats()).filter((c) => c.createdAt >= startedAt && !chats.some((k) => k.id === c.id)).map((c) => c.id);
+      for (const id of places) {
+        const { messages } = await this.api.chat(id);
+        if (messages.some((m) => m.role === 'user' && m.text === text && !old.has(m.id))) return id;
+      }
+    } catch {
+      // Not known.
+    }
+    return null;
+  }
+
+  private unclear(chatId: string | null, chats: ChatSummary[]): string {
+    if (this.state.chatId === chatId && this.state.status?.connected) return UNCLEAR;
+    if (!chatId) return UNCLEAR_NEW;
+    return `It is unclear whether your message to the chat "${chats.find((c) => c.id === chatId)?.title || 'Chat'}" was sent. Look at that chat before you send it again.`;
   }
 
   async stop(): Promise<void> {

@@ -8,17 +8,23 @@
 /** Word for word the notice of the real core. */
 export const NOTICE = 'Messages go to Anthropic through your own Claude account. Claude Code adds basic details such as the folder path, system version, date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. Your meetings are not shared.';
 
+/** Stand-ins until the core has its own: contract 1.5 fixes `problem`, not the words. */
+export const BLOCKED_SETTINGS = 'Chat is off: ~/.claude.json has an "env" block, which could give Claude Code more than chat or send your messages to another server. Remove the block, then check again.';
+export const BLOCKED_COMPANY = 'Chat is off: your company\'s rules for Claude Code have an "env" block, which could give it more than chat or send your messages to another server. Ask the people who manage Claude Code at your company.';
+
 type Row = Record<string, unknown>;
 interface Message { id: string; role: 'user' | 'agent'; text: string; at: number; state: 'streaming' | 'done' | 'stopped' | 'failed'; error: string | null }
 interface Chat { id: string; title: string; createdAt: number; updatedAt: number; running: boolean; messages: Message[] }
 
 export class FakeCore {
   /** What the agent on this computer is like. */
-  agent: 'ok' | 'not-found' | 'too-old' | 'error' = 'ok';
+  agent: 'ok' | 'not-found' | 'too-old' | 'error' | 'blocked-settings' | 'blocked-company' = 'ok';
   connected = false;
   /** A core from before chat; `core.shutdown` replaces it unless `newerCore` is off. */
   old = false;
   newerCore = true;
+  /** Not reachable: every `agent.*` call fails. */
+  gone = false;
   /** Transcribing, recording or downloading. */
   busy = false;
   /** Transcribe while recording; the text is ready, and saved, the moment the recording stops. */
@@ -85,6 +91,7 @@ export class FakeCore {
       this.failNext.delete(method);
       throw refusal; // the shell passes on the message, as a string
     }
+    if (this.gone && method.startsWith('agent.')) throw 'The connection to the core is closed.';
     if (this.old && method.startsWith('agent.')) throw `Unknown method: ${method}`;
     // A copy, as over a socket: nothing the app holds changes by itself.
     return structuredClone((await this.answer(method, params)) ?? null);
@@ -100,20 +107,26 @@ export class FakeCore {
     return chat.messages[chat.messages.length - 1]!;
   }
 
-  private status(): unknown {
-    const found = this.agent !== 'not-found';
-    const help = {
+  /** Why the agent cannot be used, for people; also the error of a refused connect and send. */
+  help(): string | null {
+    return {
       ok: null,
       'not-found': 'Claude Code was not found on this computer. Install it, sign in, then try again.',
       'too-old': 'This version of Claude Code cannot be restricted to chat only. Update Claude Code, then try again.',
       error: 'Claude Code was found but did not answer a version check. Reinstall or update it.',
+      'blocked-settings': BLOCKED_SETTINGS,
+      'blocked-company': BLOCKED_COMPANY,
     }[this.agent];
+  }
+
+  private status(): unknown {
+    const found = this.agent !== 'not-found';
     return {
       connected: this.connected ? 'claude-code' : null,
       agents: [{
         id: 'claude-code', name: 'Claude Code', found, version: found ? (this.agent === 'too-old' ? '1.0.3' : '2.1.0') : null,
-        usable: this.agent === 'ok', problem: this.agent === 'ok' ? null : this.agent, help,
-        helpUrl: 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
+        usable: this.agent === 'ok', problem: this.agent === 'ok' ? null : this.agent, help: this.help(),
+        helpUrl: this.agent.startsWith('blocked') ? null : 'https://code.claude.com/docs/en/setup', destination: 'api.anthropic.com (via Claude Code)',
         notice: NOTICE,
       }],
     };
@@ -129,6 +142,7 @@ export class FakeCore {
     const text = String(p.text ?? '').trim();
     if (!text) throw 'Write a message first.';
     if (!this.connected) throw 'No agent is connected. Connect one first (agent.connect).';
+    if (this.agent !== 'ok') throw this.help();
     if (this.running()) throw 'The agent is busy with another reply. Wait for it to finish, or stop it.';
     const chat = p.chatId ? this.find(p.chatId) : this.addChat(text.slice(0, 60));
     const user: Message = { id: `m-${++this.ids}`, role: 'user', text, at: this.now(), state: 'done', error: null };
@@ -179,7 +193,7 @@ export class FakeCore {
       case 'agent.status':
         return this.status();
       case 'agent.connect':
-        if (this.agent !== 'ok') throw 'Claude Code cannot be used yet.';
+        if (this.agent !== 'ok') throw this.help();
         this.connected = true;
         return this.status();
       case 'agent.disconnect':
