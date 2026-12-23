@@ -48,7 +48,15 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
       <div className="card-title">
         <strong className="grow">chat{agent ? ` · ${agent.name}` : ''}</strong>
         {connected && (
-          <button type="button" className="btn btn-sm" title="Stops a running reply. Your chats stay." onClick={() => void agentChat.disconnect()}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            title="Stops a running reply. Your chats stay."
+            onClick={() => {
+              setListOpen(false);
+              void agentChat.disconnect();
+            }}
+          >
             {s.disconnecting ? 'Disconnecting…' : 'Disconnect'}
           </button>
         )}
