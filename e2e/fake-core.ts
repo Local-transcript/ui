@@ -31,7 +31,7 @@ export const REFUSALS = {
 export type Refusal = keyof typeof REFUSALS;
 
 type Row = Record<string, unknown>;
-interface Message { id: string; role: 'user' | 'agent'; text: string; at: number; state: 'streaming' | 'done' | 'stopped' | 'failed'; error: string | null }
+interface Message { id: string; role: 'user' | 'agent'; text: string; at: number; state: 'streaming' | 'done' | 'stopped' | 'failed'; error: string | null; actions?: Row[] }
 interface Chat { id: string; title: string; createdAt: number; updatedAt: number; running: boolean; messages: Message[] }
 
 export class FakeCore {
@@ -69,6 +69,7 @@ export class FakeCore {
   lookState: (Row & { look: Row; rev: number }) | null = null;
   lookEntries: Array<{ id: string; name: string; readyMade: boolean; look: Row }> = [];
   lookRev = 1;
+  lookSwitch: boolean | null = true;
   lookHistory: Row[] = [];
   private pendingEvents: Row[] = [];
   private tables = new Map<string, Map<string, Row>>();
@@ -163,6 +164,7 @@ export class FakeCore {
     const versions: Partial<Record<typeof this.agent, string | null>> = { 'not-found': null, 'too-old': '1.0.3', 'no-account': null };
     return {
       connected: this.connected ? 'claude-code' : null,
+      ...(this.lookState ? { actions: ['look'], switches: { look: this.lookSwitch } } : {}),
       agents: [{
         id: 'claude-code', name: 'Claude Code', found, version: this.agent in versions ? versions[this.agent] : '2.1.0',
         usable: this.agent === 'ok', problem: refusal?.problem ?? (this.agent === 'ok' ? null : this.agent), help: this.help(),
@@ -290,6 +292,10 @@ export class FakeCore {
       case 'agent.connect':
         if (this.agent !== 'ok') throw this.help();
         this.connected = true;
+        return this.status();
+      case 'agent.setSwitch':
+        if (p.group !== 'look' || typeof p.on !== 'boolean') throw 'Unknown switch.';
+        this.lookSwitch = p.on;
         return this.status();
       case 'agent.disconnect':
         if (this.running()) this.end('stopped');

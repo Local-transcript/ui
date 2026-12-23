@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { lookCore, show } from './look-screens';
 import { STANDARD_LOOK } from '../src/app/look';
+import { nav, panel } from './chat-page';
 
 test('save a named look and switch between it and Standard while disconnected', async ({ page }) => {
   const core = lookCore();
@@ -31,4 +32,32 @@ test('a core look.changed event updates the open screen without reload', async (
   core.emit('look.changed', { rev: 2 });
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
   expect(await page.locator('body').textContent()).toBe(before);
+});
+
+test('an already connected person must allow look changes once', async ({ page }) => {
+  const core = await show(page, { name: 'Home', path: '/#/' });
+  core.connected = true;
+  core.lookSwitch = null;
+  await nav(page, 'Chat').click();
+  await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toBeVisible();
+  await panel(page).getByRole('button', { name: 'Allow look changes' }).click();
+  await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(0);
+  expect(core.count('agent.setSwitch')).toBe(1);
+});
+
+test('saved action lines show refusals and undo completed look changes', async ({ page }) => {
+  const core = await show(page, { name: 'Home', path: '/#/' });
+  core.connected = true;
+  const reply = core.chats[0]!.messages[1]!;
+  reply.actions = [
+    { id: 'act1', at: Date.now(), group: 'look', name: 'set', status: 'done', text: 'Changed the look to dark.', undoable: true, change: 1 },
+    { id: 'act2', at: Date.now(), group: 'look', name: 'set', status: 'refused', text: 'This text would be hard to read.', undoable: false },
+  ];
+  core.lookHistory.push(STANDARD_LOOK);
+  await nav(page, 'Chat').click();
+  await expect(panel(page).getByText('Changed the look to dark.')).toBeVisible();
+  await expect(panel(page).getByText('This text would be hard to read.')).toBeVisible();
+  await panel(page).getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+  expect(core.all.filter((method) => method === 'look.undo')).toHaveLength(1);
 });

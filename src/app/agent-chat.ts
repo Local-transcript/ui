@@ -6,8 +6,9 @@
  * - The app has no event stream: `agent.chat` is asked every 250 ms, only
  *   while the panel is open and a reply is being written.
  */
-import { agentApi, errorText, isBlocked, isOldCore, isUnclear, isUnreachable, type AgentApi, type AgentStatus, type Chat, type ChatSummary } from '../platform/agent';
+import { agentApi, errorText, isBlocked, isOldCore, isUnclear, isUnreachable, type AgentAction, type AgentApi, type AgentStatus, type Chat, type ChatSummary } from '../platform/agent';
 import { isCoreApp } from '../platform/core';
+import { applyLook, lookApi, readLook } from './look';
 
 export const POLL_MS = 250;
 /** Failed polls in a row before the panel says so. */
@@ -276,7 +277,7 @@ export class AgentChat {
     const startedAt = Date.now();
     this.set({ sending: true, error: null, note: null });
     try {
-      const sent = await this.api.send(text, chatId);
+      const sent = await this.api.send(text, chatId, status?.actions?.includes('look') === true);
       const now = Date.now();
       this.changes++;
       this.answered.set(sent.chatId, ++this.asked);
@@ -318,6 +319,26 @@ export class AgentChat {
     } finally {
       this.set({ sending: false });
     }
+  }
+
+  async allowLookChanges(): Promise<void> {
+    if (!this.state.status?.actions?.includes('look') || this.state.status.switches?.look !== null) return;
+    try { this.set({ status: await this.api.setSwitch('look', true), error: null }); }
+    catch (err) { this.set({ error: errorText(err) }); }
+  }
+
+  /** Refresh the visible persisted action line after its core event. */
+  async refreshCurrent(): Promise<void> {
+    if (this.state.chatId) await this.loadShown(this.state.chatId);
+  }
+
+  async undoAction(action: AgentAction): Promise<void> {
+    if (!action.undoable) return;
+    try {
+      const result = await lookApi.undo(action.change);
+      applyLook(readLook(result.look));
+      await this.refreshCurrent();
+    } catch (err) { this.set({ error: errorText(err) }); }
   }
 
   /**

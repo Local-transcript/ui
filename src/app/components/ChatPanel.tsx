@@ -1,9 +1,11 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { isBlocked, type AgentInfo, type ChatMessage } from '../../platform/agent';
+import { isBlocked, type AgentAction, type AgentInfo, type ChatMessage } from '../../platform/agent';
 import { isDesktopApp, openExternalUrl } from '../../platform/desktop';
 import { agentChat, type ChatState } from '../agent-chat';
 import { useApp } from '../store.tsx';
 import { ConfirmButton } from './ConfirmButton.tsx';
+
+const LOOK_NOTICE = 'What Claude Code can do here: answer you, and change how this app looks: colours, corners, fonts and similar. You can undo each change. It cannot start recordings, read your meetings or calendar, run commands, open files or use the web.';
 
 /** Chat with the user's own agent. All work is in `agent-chat.ts`; this only draws it. */
 export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
@@ -66,6 +68,12 @@ export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Eleme
       </div>
       {agent ? (
         <>
+          {connected && s.status?.actions?.includes('look') && s.status.switches?.look === null && (
+            <div className="warn look-permission" role="group" aria-label="Allow look changes">
+              <p>{LOOK_NOTICE} The current look and names of saved looks are sent along.</p>
+              <button type="button" className="btn btn-sm" onClick={() => void agentChat.allowLookChanges()}>Allow look changes</button>
+            </div>
+          )}
           <div className="chat-tools">
             <strong className="chat-name" title={titleOf(s)}>{list ? 'Your chats' : titleOf(s)}</strong>
             <button type="button" className="btn btn-sm" aria-expanded={list} onClick={() => setListOpen(!list)}>
@@ -164,7 +172,7 @@ function Setup({ s }: { s: ChatState }): React.JSX.Element {
           </strong>
           {a.version && <span className="muted small"> {a.version}</span>}
           <div role="status">
-            {a.usable ? <p>{a.notice}</p> : <p>{a.help ?? 'It cannot be used for chat.'}</p>}
+            {a.usable ? <p>{a.notice}{s.status?.actions?.includes('look') ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p> : <p>{a.help ?? 'It cannot be used for chat.'}</p>}
           </div>
           <div className="btn-row">
             {a.usable ? (
@@ -303,11 +311,11 @@ function Conversation({ s, agent }: { s: ChatState; agent: AgentInfo }): React.J
         {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
           <>
             <h3>Write to {agent.name}</h3>
-            <p>{agent.notice}</p>
+            <p>{agent.notice}{s.status?.actions?.includes('look') ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
           </>
         )}
         {messages.map((m) => (
-          <Message key={m.id} role={m.role} text={m.text} state={m.state} error={m.error} name={agent.name} />
+          <Message key={m.id} role={m.role} text={m.text} state={m.state} error={m.error} actions={m.actions} name={agent.name} />
         ))}
       </div>
       <p className="sr-only" role="status">{said}</p>
@@ -396,14 +404,24 @@ function stateText(m: Pick<ChatMessage, 'state' | 'error'>): string {
 
 /** Plain text on purpose: a reply cannot bring links, pictures or HTML into the app. */
 const Message = memo(function Message({
-  role, text, state, error, name,
-}: Pick<ChatMessage, 'role' | 'text' | 'state' | 'error'> & { name: string }): React.JSX.Element {
+  role, text, state, error, actions, name,
+}: Pick<ChatMessage, 'role' | 'text' | 'state' | 'error' | 'actions'> & { name: string }): React.JSX.Element {
   const end = stateText({ state, error });
   return (
     <div className={`chat-msg is-${role}`}>
       <strong className="small">{role === 'user' ? 'You' : name}</strong>
       <div className="pre-wrap" dir="auto">{text || (state === 'streaming' ? '…' : '')}</div>
+      {actions?.map((action) => <ActionLine key={action.id} action={action} />)}
       {end && <p className={`small ${state === 'failed' ? 'error' : 'muted'}`}>[!] {end}</p>}
     </div>
   );
 });
+
+function ActionLine({ action }: { action: AgentAction }): React.JSX.Element {
+  return (
+    <div className={`chat-action is-${action.status}`} role="status">
+      <span>{action.text}</span>
+      {action.undoable && action.status === 'done' && <button type="button" className="btn btn-sm" onClick={() => void agentChat.undoAction(action)}>Undo</button>}
+    </div>
+  );
+}

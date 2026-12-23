@@ -30,6 +30,14 @@ export interface AgentStatus {
   /** Id of the connected agent. */
   connected: string | null;
   agents: AgentInfo[];
+  actions?: string[];
+  switches?: { look?: boolean | null };
+}
+
+export interface AgentAction {
+  id: string; at: number; group: 'look'; name: string;
+  status: 'done' | 'refused' | 'off' | 'failed' | 'undone';
+  text: string; undoable: boolean; change?: number;
 }
 
 export interface ChatSummary {
@@ -47,6 +55,7 @@ export interface ChatMessage {
   at: number;
   state: 'streaming' | 'done' | 'stopped' | 'failed';
   error: string | null;
+  actions?: AgentAction[];
 }
 
 export interface Chat extends ChatSummary {
@@ -69,8 +78,9 @@ export const agentApi = {
   chats: () => within(QUICK_MS, coreCall<ChatSummary[]>('agent.chats')),
   chat: (chatId: string) => within(QUICK_MS, coreCall<Chat>('agent.chat', { chatId })),
   /** Answers at once; the reply grows in `chat`. No `chatId` = a new chat. */
-  send: (text: string, chatId: string | null) =>
-    within(CHECK_MS, coreCall<{ chatId: string; messageId: string; replyId: string }>('agent.send', chatId ? { text, chatId } : { text })),
+  send: (text: string, chatId: string | null, canLook: boolean) =>
+    within(CHECK_MS, coreCall<{ chatId: string; messageId: string; replyId: string }>('agent.send', { ...(chatId ? { text, chatId } : { text }), ...(canLook ? { can: ['look'] } : {}) })),
+  setSwitch: (group: string, on: boolean) => within(CHECK_MS, coreCall<AgentStatus>('agent.setSwitch', { group, on })),
   stop: (chatId: string) => within(2 * QUICK_MS, coreCall<{ stopped: boolean }>('agent.stop', { chatId })),
   remove: (chatId: string) =>
     within(DELETE_MS, coreCall<{ deleted: boolean; agentCopyDeleted: boolean; note: string | null }>('agent.delete', { chatId })),

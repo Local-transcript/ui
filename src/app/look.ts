@@ -69,7 +69,7 @@ export const lookApi = {
   save: (name: string, replace = false) => coreCall<{ id: string; name: string; rev: number }>('look.save', { name, replace }),
   rename: (id: string, name: string) => coreCall<{ id: string; name: string; rev: number }>('look.rename', { id, name }),
   remove: (id: string) => coreCall<{ rev: number }>('look.delete', { id }),
-  undo: () => coreCall<LookState>('look.undo'),
+  undo: (change?: number) => coreCall<LookState>('look.undo', change === undefined ? {} : { change }),
 };
 
 /** Keep the existing five appearance controls editing the active core look. */

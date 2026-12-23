@@ -49,6 +49,7 @@ function Shell(): React.JSX.Element {
       running = true;
       try {
         const events = await pollCoreEvents();
+        if (events.some((event) => event.type === 'agent.action')) void agentChat.refreshCurrent();
         if (events.some((event) => event.type === 'look.changed')) {
           const current = await lookApi.get();
           if (active) applyLook(readLook(current.look));
