@@ -130,8 +130,9 @@ export type SettingsTab =
   | 'integrations'
   | 'storage'
   | 'appearance'
+  | 'chat'
   | 'app';
-const SETTINGS_TABS: SettingsTab[] = ['models', 'recording', 'after', 'summaries', 'integrations', 'storage', 'appearance', 'app'];
+const SETTINGS_TABS: SettingsTab[] = ['models', 'recording', 'after', 'summaries', 'integrations', 'storage', 'appearance', 'chat', 'app'];
 /** Settings tabs before the redesign (old links keep working). */
 const LEGACY_TABS: Record<string, SettingsTab> = {
   calendar: 'integrations',

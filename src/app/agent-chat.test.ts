@@ -106,6 +106,67 @@ describe('before a chat', () => {
     expect(chat.get()).toMatchObject({ error: null, status: { switches: { look: true } } });
   });
 
+  it('a deliberate off stays off with a new Connect, also when it was switched off after the notice was shown', async () => {
+    Object.assign(core, { lookState: { look: {}, rev: 1 }, lookSwitch: false });
+    chat.open();
+    await tick();
+    await chat.connect('claude-code');
+    await chat.allowLookChanges();
+    await chat.disconnect();
+    core.lookSwitch = null;
+    await chat.refresh();
+    core.lookSwitch = false;
+    await chat.connect('claude-code');
+    expect([core.count('agent.setSwitch'), core.lookSwitch, chat.get().status!.switches!.look]).toEqual([0, false, false]);
+  });
+
+  it('switches look changes on and off without a connection, and during a reply', async () => {
+    Object.assign(core, { lookState: { look: {}, rev: 1 }, lookSwitch: null });
+    await chat.check();
+    for (const on of [true, false]) {
+      expect(await chat.setLookChanges(on)).toBeNull();
+      expect([core.lookSwitch, chat.get().status!.switches!.look, chat.get().switching]).toEqual([on, on, false]);
+    }
+    chat.open();
+    await tick();
+    await chat.connect('claude-code');
+    await sendText('hello');
+    expect(chat.get().running).not.toBeNull();
+    for (const on of [true, false]) {
+      await chat.setLookChanges(on);
+      expect([core.lookSwitch, chat.get().status!.switches!.look]).toEqual([on, on]);
+    }
+    core.end();
+    await tick(1_000);
+    expect(chat.get()).toMatchObject({ running: null, error: null });
+    expect(texts()).toHaveLength(2);
+  });
+
+  it('a failed switch shows what the core has now', async () => {
+    Object.assign(core, { lookState: { look: {}, rev: 1 }, lookSwitch: true });
+    await chat.check();
+    core.failNext.set('agent.setSwitch', 'No.');
+    expect(await chat.setLookChanges(false)).toEqual({ message: 'No.', known: true });
+    expect(chat.get().status!.switches!.look).toBe(true);
+    // Done, but the answer was lost.
+    const call = core.call.bind(core);
+    core.call = async (m, p) => { const r = await call(m, p); if (m === 'agent.setSwitch') throw 'The core closed the connection.'; return r; };
+    expect(await chat.setLookChanges(false)).toBeNull();
+    expect(chat.get().status!.switches!.look).toBe(false);
+    // Neither the switch nor the question is answered: not known.
+    core.failNext.set('agent.setSwitch', 'Gone.').set('agent.status', 'Gone.');
+    expect(await chat.setLookChanges(true)).toEqual({ message: 'Gone.', known: false });
+  });
+
+  it('Connect waits for the switch: its older answer does not undo it', async () => {
+    Object.assign(core, { lookState: { look: {}, rev: 1 }, lookSwitch: true });
+    chat.open();
+    await tick();
+    await Promise.all([chat.setLookChanges(false), chat.connect('claude-code')]);
+    expect(core.calls.map((c) => c.method).filter((m) => /connect|setSwitch/.test(m))).toEqual(['agent.setSwitch', 'agent.connect']);
+    expect(chat.get().status).toMatchObject({ connected: 'claude-code', switches: { look: false } });
+  });
+
   it('allows nothing when the notice did not speak of it, or Connect failed', async () => {
     chat.open();
     await tick();

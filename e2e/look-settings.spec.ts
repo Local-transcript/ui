@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
-import { installShell, lookCore, show } from './look-screens';
+import { installShell, lookCore, show, WIDTHS } from './look-screens';
 import { NIGHT_LOOK, STANDARD_LOOK, withChanges } from '../src/app/look';
-import { nav, panel } from './chat-page';
+import { message, nav, panel } from './chat-page';
 
 test('save a named look and switch between it and Standard while disconnected', async ({ page }) => {
   const core = lookCore();
@@ -192,3 +192,114 @@ for (const [name, copy, dark] of [
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('look-copy')!) as unknown)).toEqual(NIGHT_LOOK);
   });
 }
+
+for (const [name, look] of [['Standard', STANDARD_LOOK], ['Night', NIGHT_LOOK]] as const) for (const viewport of WIDTHS) {
+  test(`Settings, Chat: look changes on and off, ${name}, ${viewport.width} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const core = lookCore();
+    core.lookState = { look: { ...look }, name, id: name.toLowerCase(), rev: 1 };
+    core.connected = true;
+    await show(page, { name: 'Home', path: '/#/settings/models' }, core);
+    const before = [structuredClone(core.lookEntries), structuredClone(core.lookState)];
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: /^Chat/ }).click();
+    const box = page.getByRole('checkbox', { name: 'Let Claude Code change the look' });
+    await expect(box).toBeChecked();
+    for (const on of [false, true, false]) {
+      await box.click();
+      await expect(box).toBeChecked({ checked: on });
+      expect(core.lookSwitch).toBe(on);
+      await expect(box).toBeFocused();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+    if (process.env.CHAT_SHOTS) await page.screenshot({ path: `${process.env.CHAT_SHOTS}/look-switch-${name.toLowerCase()}-${viewport.width}.png` });
+    // Saved looks and the look on screen stay; the state outlives a restart of the window.
+    expect([core.lookEntries, core.lookState]).toEqual(before);
+    await expect(page.locator('html')).toHaveCSS('color-scheme', name === 'Night' ? 'dark' : 'light');
+    await page.reload();
+    await expect(box).not.toBeChecked();
+  });
+}
+
+test('switched off on purpose: the chat does not ask, Connect says so and leaves it off', async ({ page }) => {
+  const core = lookCore();
+  core.lookSwitch = false;
+  await show(page, { name: 'Home', path: '/#/settings/chat' }, core);
+  const box = page.getByRole('checkbox', { name: 'Let Claude Code change the look' });
+  await expect(box).not.toBeChecked();
+  await nav(page, 'Chat').click();
+  await expect(panel(page).getByText('Look changes are switched off. You can switch them on in Settings, Chat.')).toBeVisible();
+  await expect(panel(page).getByText('The current look and names of saved looks are sent along.')).toHaveCount(0);
+  await panel(page).getByRole('button', { name: /^Connect/ }).click();
+  await expect(panel(page).getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await expect(panel(page).getByRole('group', { name: 'Look changes', exact: true })).toHaveCount(0);
+  await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(0);
+  expect([core.count('agent.setSwitch'), core.lookSwitch]).toEqual([0, false]);
+  // On again, with the chat open beside it.
+  await box.click();
+  await expect(box).toBeChecked();
+  expect(core.lookSwitch).toBe(true);
+});
+
+test('the switch works during a reply', async ({ page }) => {
+  const core = lookCore();
+  core.connected = true;
+  await show(page, { name: 'Home', path: '/#/settings/chat' }, core);
+  await nav(page, 'Chat').click();
+  await message(page).fill('A long answer, please');
+  await message(page).press('Enter');
+  const stop = panel(page).getByRole('button', { name: /Stop$/ });
+  await expect(stop).toBeVisible();
+  const box = page.getByRole('checkbox', { name: 'Let Claude Code change the look' });
+  for (const on of [false, true]) {
+    await box.click();
+    await expect(box).toBeChecked({ checked: on });
+    expect(core.lookSwitch).toBe(on);
+  }
+  expect(core.chats.some((c) => c.running)).toBe(true);
+});
+
+test('a failed switch shows the state of the core, and says when that is not known', async ({ page }) => {
+  const core = await show(page, { name: 'Home', path: '/#/settings/chat' });
+  const card = page.getByRole('region', { name: 'Look changes' });
+  const box = card.getByRole('checkbox');
+  await expect(box).toBeChecked();
+  core.failNext.set('agent.setSwitch', 'The settings could not be saved.');
+  await box.click();
+  await expect(card.getByRole('alert')).toHaveText('Not changed: The settings could not be saved.');
+  await expect(box).toBeChecked();
+  core.failNext.set('agent.setSwitch', 'The connection to the core is closed.').set('agent.status', 'The connection to the core is closed.');
+  await box.click();
+  await expect(card.getByRole('alert')).toHaveText('The connection to the core is closed.');
+  await expect(box).toHaveCount(0);
+  await card.getByRole('button', { name: 'Check again' }).click();
+  await expect(box).toBeChecked();
+  await expect(card.getByRole('alert')).toHaveCount(0);
+});
+
+test('a core without looks has no Chat section in Settings', async ({ page }) => {
+  const core = lookCore();
+  core.lookState = null;
+  await show(page, { name: 'Home', path: '/#/settings/chat' }, core);
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(sections.getByRole('button', { name: /^Appearance/ })).toBeVisible();
+  await expect(sections.getByRole('button', { name: /^Chat/ })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: 'Let Claude Code change the look' })).toHaveCount(0);
+  expect(core.count('agent.status')).toBe(0);
+});
+
+test('the first read of the look fails once: the look of last time stays, then the look of the core', async ({ page }) => {
+  const core = lookCore();
+  core.lookState = { look: { ...STANDARD_LOOK }, name: 'Standard look', id: 'standard', rev: 1 };
+  // The start and the read after the subscription both fail.
+  const call = core.call.bind(core);
+  let failing = true;
+  core.call = async (method, params) => { if (failing && method === 'look.get') throw 'The connection to the core is closed.'; return call(method, params); };
+  await installShell(page, core);
+  await page.addInitScript((copy) => localStorage.setItem('look-copy', copy), JSON.stringify(NIGHT_LOOK));
+  await page.goto('/');
+  await expect(page.locator('#root > *').first()).toBeVisible();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  expect(await page.evaluate(() => localStorage.getItem('look-copy'))).toBe(JSON.stringify(NIGHT_LOOK));
+  failing = false;
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+});

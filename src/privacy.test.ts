@@ -36,7 +36,7 @@ describe('privacy: network access is limited to user-initiated features', () => 
     ]);
   });
 
-  it('the agent is reached in one place, and only from the Chat panel', () => {
+  it('the agent is reached in one place, and only the Chat panel connects and sends', () => {
     // core.ts forwards what it is given; the names of the calls are in agent.ts.
     expect(matching('src', /\.tsx?$/, /['"]agent\.\w+['"]/)).toEqual(['src/platform/agent.ts']);
     expect(matching('src', /\.tsx?$/, /\bagentApi\b/)).toEqual(['src/app/agent-chat.ts', 'src/platform/agent.ts']);

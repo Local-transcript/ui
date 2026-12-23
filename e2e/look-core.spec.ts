@@ -161,6 +161,36 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await shot(page, 'look-5-off');
   });
 
+  test('the switch in Settings: off, a new Connect leaves it off, on again', async ({ page }) => {
+    await open(page, { path: '/#/settings/chat' });
+    const back = async () => { if (size.width < 981) await panel(page).getByRole('button', { name: 'Close' }).click(); };
+    const chat = async () => { if (size.width < 981) await nav(page, 'Chat').click(); };
+    await act(page, 'dark');
+    const kept = (await look()).look;
+    await back();
+    const box = page.getByRole('checkbox', { name: 'Let Claude Code change the look' });
+    await expect(box).toBeChecked();
+    await box.click();
+    await expect(box).not.toBeChecked();
+    expect((await look()).look).toEqual(kept);
+    await chat();
+    await button(page, 'Disconnect').click();
+    await expect(panel(page).getByText('Look changes are switched off.')).toBeVisible();
+    await button(page, /^Connect/).click();
+    await expect(message(page)).toBeVisible();
+    await act(page, 'good');
+    await expect(lines(page).last()).toHaveText('Look not changed: look changes are not allowed.');
+    expect((await look()).look).toEqual(kept);
+    await back();
+    await expect(box).not.toBeChecked();
+    await box.click();
+    await expect(box).toBeChecked();
+    await chat();
+    await act(page, 'good');
+    await expect(lines(page).filter({ hasText: 'not allowed' })).toHaveCount(0);
+    expect((await look()).look).not.toEqual(kept);
+  });
+
   test('connected before looks existed: "Allow look changes" once', async ({ page }) => {
     await core.installLookAgent();
     await core.call('agent.connect', { agent: 'claude-code' });

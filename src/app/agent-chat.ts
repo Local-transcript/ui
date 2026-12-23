@@ -2,7 +2,7 @@
  * State of the Chat panel. It lives outside React, so changing screen or
  * closing the panel loses nothing (also not a half-written message).
  *
- * - Nothing is called before the panel is opened for the first time.
+ * - Nothing is called before the panel, or Settings, Chat, is opened for the first time.
  * - The app has no event stream: `agent.chat` is asked every 250 ms, only
  *   while the panel is open and a reply is being written.
  */
@@ -28,6 +28,8 @@ export interface ChatState {
   checking: boolean;
   connecting: boolean;
   disconnecting: boolean;
+  /** The switch for look changes is being set. */
+  switching: boolean;
   /** Replacing a core that is too old: running, refused (busy), or no help. */
   restart: null | 'working' | 'busy' | 'still-old';
   status: AgentStatus | null;
@@ -48,9 +50,15 @@ export interface ChatState {
 }
 
 const INITIAL: ChatState = {
-  open: false, phase: 'idle', checking: false, connecting: false, disconnecting: false, restart: null, status: null, chats: [],
+  open: false, phase: 'idle', checking: false, connecting: false, disconnecting: false, switching: false, restart: null, status: null, chats: [],
   chatId: null, chat: null, running: null, draft: '', sending: false, stopping: false, error: null, lost: false, note: null,
 };
+
+/** What to say about look changes: nothing (the core has no looks), what the agent can do, or that they are switched off. */
+export function lookNotice(status: AgentStatus | null): 'none' | 'can' | 'off' {
+  if (!status?.actions?.includes('look')) return 'none';
+  return status.switches?.look === false ? 'off' : 'can';
+}
 
 export class AgentChat {
   private state = INITIAL;
@@ -61,6 +69,8 @@ export class AgentChat {
   /** The user (or the first load) has chosen what is on screen. */
   private picked = false;
   private refreshes = 0;
+  /** The last use of the look switch, done or not: Connect and Disconnect wait for it. */
+  private switched: Promise<unknown> = Promise.resolve();
   /** Requests for a chat are numbered: a late, older answer is dropped. */
   private asked = 0;
   private answered = new Map<string, number>();
@@ -87,8 +97,12 @@ export class AgentChat {
   open(): void {
     if (this.state.open) return;
     this.set({ open: true, note: null });
-    // A restart goes on while the panel is closed, and checks by itself.
-    if (this.state.restart !== 'working') void this.refresh();
+    void this.check();
+  }
+
+  /** As `refresh`, but not during a restart: that goes on while the panel is closed, and checks by itself. */
+  async check(): Promise<boolean> {
+    return this.state.restart !== 'working' && this.refresh();
   }
 
   close(): void {
@@ -123,9 +137,10 @@ export class AgentChat {
   async connect(agent: string): Promise<void> {
     if (this.state.connecting || this.state.disconnecting) return;
     // Only a notice that spoke of look changes counts as asking for them.
-    const told = this.state.status?.actions?.includes('look') ?? false;
     this.set({ connecting: true, error: null, note: null });
     try {
+      await this.switched;
+      const told = lookNotice(this.state.status) === 'can';
       await this.change(this.api.connect(agent).then((status) => (told ? this.withLook(status) : status)));
     } catch (err) {
       const known = await this.refresh();
@@ -136,9 +151,12 @@ export class AgentChat {
     }
   }
 
-  /** Connected after a notice about look changes: allow them. If that fails, chat works and "Allow look changes" is shown. */
+  /**
+   * Connected after a notice about look changes: allow them. If that fails, chat works and "Allow look changes" is shown.
+   * Switched off by the user (`false`): it stays off, only the switch in Settings turns it on again.
+   */
   private withLook(status: AgentStatus): Promise<AgentStatus> {
-    if (status.connected === null || !status.actions?.includes('look') || status.switches?.look === true) return Promise.resolve(status);
+    if (status.connected === null || !status.actions?.includes('look') || typeof status.switches?.look === 'boolean') return Promise.resolve(status);
     return this.api.setSwitch('look', true).catch(() => ({ ...status, switches: { ...status.switches, look: null } }));
   }
 
@@ -147,6 +165,7 @@ export class AgentChat {
     if (this.state.connecting || this.state.disconnecting) return;
     this.set({ disconnecting: true, error: null, note: null });
     try {
+      await this.switched;
       await this.change(this.api.disconnect());
     } catch (err) {
       const known = await this.refresh();
@@ -331,8 +350,31 @@ export class AgentChat {
 
   async allowLookChanges(): Promise<void> {
     if (!this.state.status?.actions?.includes('look') || this.state.status.switches?.look !== null) return;
-    try { this.set({ status: await this.api.setSwitch('look', true), error: null }); }
-    catch (err) { this.set({ error: errorText(err) }); }
+    const failure = await this.setLookChanges(true);
+    if (failure) this.set({ error: failure.message });
+  }
+
+  /**
+   * Switch look changes on or off; works during a reply (the core asks at every
+   * action). On a failure the core is asked what it has now. `known` false: it
+   * did not say, so `status` may be out of date.
+   */
+  async setLookChanges(on: boolean): Promise<{ message: string; known: boolean } | null> {
+    if (this.state.switching || this.state.connecting || this.state.disconnecting) return null;
+    this.set({ switching: true });
+    const done = this.change(this.api.setSwitch('look', on));
+    this.switched = done.catch(() => undefined);
+    try {
+      await done;
+      return null;
+    } catch (err) {
+      const known = await this.refresh();
+      // Only the answer was lost.
+      if (known && this.state.status?.switches?.look === on) return null;
+      return { message: errorText(err), known };
+    } finally {
+      this.set({ switching: false });
+    }
   }
 
   /** Refresh the visible persisted action line after its core event. */

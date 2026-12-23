@@ -1,11 +1,13 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isBlocked, type AgentAction, type AgentInfo, type ChatMessage } from '../../platform/agent';
 import { isDesktopApp, openExternalUrl } from '../../platform/desktop';
-import { agentChat, type ChatState } from '../agent-chat';
+import { agentChat, lookNotice, type ChatState } from '../agent-chat';
 import { useApp } from '../store.tsx';
 import { ConfirmButton } from './ConfirmButton.tsx';
 
 const LOOK_NOTICE = 'What Claude Code can do here: answer you, and change how this app looks: colours, corners, fonts and similar. You can undo each change. It cannot start recordings, read your meetings or calendar, run commands, open files or use the web.';
+export const LOOK_SENT = 'The current look and names of saved looks are sent along.';
+const LOOK_TEXT = { none: '', can: ` ${LOOK_NOTICE} ${LOOK_SENT}`, off: ' Look changes are switched off. You can switch them on in Settings, Chat.' };
 
 /** Chat with the user's own agent. All work is in `agent-chat.ts`; this only draws it. */
 export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
@@ -167,7 +169,7 @@ function Setup({ s }: { s: ChatState }): React.JSX.Element {
           </strong>
           {a.version && <span className="muted small"> {a.version}</span>}
           <div role="status">
-            {a.usable ? <p>{a.notice}{s.status?.actions?.includes('look') ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p> : <p>{a.help ?? 'It cannot be used for chat.'}</p>}
+            {a.usable ? <p>{a.notice}{LOOK_TEXT[lookNotice(s.status)]}</p> : <p>{a.help ?? 'It cannot be used for chat.'}</p>}
           </div>
           <div className="btn-row">
             {a.usable ? (
@@ -353,7 +355,7 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
           {/* In the part that scrolls, or it would push "Send" out of a low window; first, so that it is seen in a new chat. */}
           {askLook && (messages.length === 0 || reading) && (
             <div ref={permission} tabIndex={-1} className="warn look-permission" role="group" aria-label="Allow look changes">
-              <p>{LOOK_NOTICE} The current look and names of saved looks are sent along.</p>
+              <p>{LOOK_NOTICE} {LOOK_SENT}</p>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -370,7 +372,7 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
           {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
             <>
               <h3>Write to {agent.name}</h3>
-              <p>{agent.notice}{s.status?.actions?.includes('look') && !askLook ? ` ${LOOK_NOTICE} The current look and names of saved looks are sent along.` : ''}</p>
+              <p>{agent.notice}{askLook ? '' : LOOK_TEXT[lookNotice(s.status)]}</p>
             </>
           )}
           {messages.map((m) => (

@@ -167,7 +167,7 @@ export const SCREENS: Screen[] = [
   ...(['transcript', 'summary', 'gitlab', 'calendar', 'export'].map((tab): Screen => ({ name: `meeting-${tab}`, path: `/#/meeting/m0/${tab}`, full: true }))),
   { name: 'meeting-failed', path: '/#/meeting/m5', full: true },
   { name: 'meeting-export-menu', path: '/#/meeting/m0', then: (p) => button(p, 'Export ▾').click() },
-  ...(['models', 'recording', 'after', 'summaries', 'integrations', 'storage', 'appearance', 'app'].map((tab): Screen => ({ name: `settings-${tab}`, path: `/#/settings/${tab}`, full: true, then: openLists }))),
+  ...(['models', 'recording', 'after', 'summaries', 'integrations', 'storage', 'appearance', 'chat', 'app'].map((tab): Screen => ({ name: `settings-${tab}`, path: `/#/settings/${tab}`, full: true, then: openLists }))),
   ...([1, 2, 3, 4, 5, 6, 7, 20].map((n): Screen => ({
     name: `setup-${n}`, path: `/#/setup/${n}`, full: true, ...(n === 2 ? { then: (p: Page) => p.getByText(/clearly/).first().waitFor() } : {}),
   }))),
