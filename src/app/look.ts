@@ -6,7 +6,7 @@
  * values on <html>. Reading is tolerant: a missing or unknown value is the
  * standard one.
  */
-import { DEFAULT_APPEARANCE, blend, contrast, isHex, mix, readablePair, textOn, type Appearance } from './theme';
+import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, mix, readablePair, textOn, type Appearance } from './theme';
 import { coreCall } from '../platform/core';
 
 export const STANDARD_COLOURS = {
@@ -183,13 +183,21 @@ export function readable(look: Look): boolean {
   return !look.dots || standard('onBar', 'accent', 'bar') || readablePair(c.onBar, blend(c.accent, c.bar, 0.55));
 }
 
+/**
+ * A look the core ships is never refused there, even where the standard grey
+ * is weak on its tint; so its copy is as good.
+ */
+const readyMade = (copy: string): boolean =>
+  copy === JSON.stringify(NIGHT_LOOK) ||
+  PRESETS.some(({ brand, accent }) => copy === JSON.stringify(fromAppearance({ ...DEFAULT_APPEARANCE, brand, accent })));
+
 const inStep = (n: number, step: number): boolean => Math.abs(n / step - Math.round(n / step)) < 1e-6;
 
 /**
  * The app's own copy of the look, for the first picture while the core is
  * still starting. It comes from the web view's storage, not from the core, so
  * it is checked as strictly as a change is there: exactly the format, every
- * value allowed, all text readable. Anything else is `null` (standard look).
+ * value allowed, all text readable; or one of the ready-made looks. Anything else is `null` (standard look).
  */
 export function checkedCopy(text: string | null): Look | null {
   if (!text || text.length > 4096) return null;
@@ -199,7 +207,7 @@ export function checkedCopy(text: string | null): Look | null {
     // Reading repairs; a copy that needed any repair, or holds more, is not ours.
     if (JSON.stringify(raw) !== JSON.stringify(look)) return null;
     const steps = inStep(look.corners, 1) && inStep(look.frame, 0.5) && inStep(look.shadow.depth, 0.25) && inStep(look.spacing, 0.05);
-    return steps && readable(look) ? look : null;
+    return (steps && readable(look)) || readyMade(JSON.stringify(look)) ? look : null;
   } catch {
     return null;
   }

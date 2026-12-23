@@ -67,6 +67,15 @@ describe('the copy for the first picture', () => {
     expect(readable(colours({ accent: '#ffffff' }, STANDARD_LOOK))).toBe(false); // white dots behind white text while recording
   });
 
+  it('is used when it equals a ready-made look, and only then without the full check', () => {
+    for (const { name, brand, accent } of PRESETS) {
+      const look = fromAppearance({ ...DEFAULT_APPEARANCE, brand, accent });
+      expect(check(look), name).toEqual(look);
+      if (name !== 'Halftone') expect(check(withChanges(look, { corners: 4 })), name).toBeNull();
+    }
+    expect(check({ ...fromAppearance({ ...DEFAULT_APPEARANCE, ...PRESETS[1]! }), css: 'x' })).toBeNull();
+  });
+
   it('keeps the text of a switched-off button readable on its stripes', () => {
     const { vars } = lookStyle(NIGHT_LOOK);
     expect(contrast(vars['--faint']!, vars['--off-stripe']!)).toBeGreaterThanOrEqual(4.5);
