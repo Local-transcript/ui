@@ -12,6 +12,8 @@ export { isOldCore } from './core';
 
 /** Event name stays here with the only agent protocol calls. */
 export const AGENT_ACTION_EVENT = 'agent.action';
+/** After connect, disconnect and a change of a switch, also from another window. */
+export const AGENT_STATE_EVENT = 'agent.state';
 
 export interface AgentInfo {
   id: string;

@@ -15,9 +15,9 @@ import { useQuickRecord } from './quick-record';
 import { remindToRecord, usePrefsVersion } from './preferences';
 import { useUpcoming } from './upcoming';
 import { agentChat } from './agent-chat';
-import { AGENT_ACTION_EVENT } from '../platform/agent';
+import { AGENT_ACTION_EVENT, AGENT_STATE_EVENT } from '../platform/agent';
 import { ChatPanel } from './components/ChatPanel.tsx';
-import { applyLook, LOOK_CHANGED, lookApi, readLook, readLookAgain, restoreStandardLook } from './look';
+import { drawAnswer, isUnread, LOOK_CHANGED, readLookAgain, restoreStandardLook } from './look';
 import { loadAppearance } from './theme';
 import { pollCoreEvents } from '../platform/core';
 
@@ -43,7 +43,6 @@ function Shell(): React.JSX.Element {
   const quickRecord = useQuickRecord();
   usePrefsVersion();
   useEffect(() => {
-    let active = true;
     let running = false;
     const refresh = async (): Promise<void> => {
       if (running) return;
@@ -51,10 +50,10 @@ function Shell(): React.JSX.Element {
       try {
         const events = await pollCoreEvents();
         if (events.some((event) => event.type === AGENT_ACTION_EVENT)) void agentChat.refreshCurrent();
+        if (events.some((event) => event.type === AGENT_STATE_EVENT)) void agentChat.stateChanged();
         if (events.some((event) => event.type === 'look.changed')) {
           try {
-            const current = await lookApi.get();
-            if (active) applyLook(readLook(current.look));
+            await drawAnswer();
             window.dispatchEvent(new Event(LOOK_CHANGED));
           } catch { readLookAgain(loadAppearance()); }
         }
@@ -62,9 +61,9 @@ function Shell(): React.JSX.Element {
       finally { running = false; }
     };
     const timer = window.setInterval(() => void refresh(), 250);
-    const focus = (): void => { void lookApi.get().then((current) => { if (active) applyLook(readLook(current.look)); }).catch(() => undefined); };
+    const focus = (): void => { void drawAnswer().catch((err) => { if (isUnread(err)) readLookAgain(loadAppearance()); }); };
     window.addEventListener('focus', focus);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener('focus', focus); };
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', focus); };
   }, []);
   const live = recordingState === 'RECORDING' || recordingState === 'PAUSED';
 
@@ -72,7 +71,8 @@ function Shell(): React.JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = isTypingTarget(e.target);
-      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l' && !e.altKey && !e.metaKey && !typing) {
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l' && !e.altKey && !e.metaKey) {
+        // Also while typing: right after the chat made an ugly look, the cursor is in its message field.
         e.preventDefault();
         void restoreStandardLook();
         return;

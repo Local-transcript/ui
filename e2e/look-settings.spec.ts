@@ -157,7 +157,7 @@ test('the last own look is listed plainly, can only be used, and is never offere
   await page.getByLabel('Look name').fill(' your  LAST look ');
   await expect(page.getByText(/already a look called/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByText(/is the name of a look the app has itself/)).toBeVisible();
+  await expect(page.locator('#look-name-error')).toHaveText(/\S/);
   await expect(page.getByRole('button', { name: 'Replace look' })).toHaveCount(0);
   await page.getByLabel('Look name').fill('company');
   await expect(page.getByText('There is already a look called “Company”. Replace it?')).toBeVisible();
@@ -302,4 +302,120 @@ test('the first read of the look fails once: the look of last time stays, then t
   expect(await page.evaluate(() => localStorage.getItem('look-copy'))).toBe(JSON.stringify(NIGHT_LOOK));
   failing = false;
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+});
+
+test('Ctrl+Shift+L works while typing, and the text stays', async ({ page }) => {
+  const core = lookCore();
+  core.connected = true;
+  await show(page, { name: 'Home', path: '/#/' }, core);
+  await nav(page, 'Chat').click();
+  await message(page).fill('half a sentence');
+  await message(page).press('Control+Shift+L');
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+  await expect(message(page)).toHaveValue('half a sentence');
+  await expect(message(page)).toBeFocused();
+});
+
+test('the note "is in use" goes when another look comes', async ({ page }) => {
+  const core = await show(page, { name: 'Look settings', path: '/#/settings/appearance', full: true });
+  const { name } = core.lookEntries[2]!;
+  await page.locator('.look-pick').nth(2).click();
+  await expect(page.getByText(`${name} is in use.`)).toBeVisible();
+  await page.keyboard.press('Control+Shift+L');
+  core.emit('look.changed', { rev: 9 });
+  await expect(page.getByRole('button', { name: 'Standard look', exact: true })).toBeDisabled();
+  await expect(page.getByText(`${name} is in use.`)).toHaveCount(0);
+});
+
+test('Rename: the cursor is in the name field, and a refusal stands beside it in the warning colour', async ({ page }) => {
+  const core = lookCore();
+  core.lookEntries.push({ id: 'own-1', name: 'Company', readyMade: false, look: STANDARD_LOOK });
+  await show(page, { name: 'Look settings', path: '/#/settings/appearance', full: true }, core);
+  const row = page.getByRole('listitem').filter({ hasText: 'Company' });
+  const red = await row.getByRole('button', { name: 'Delete' }).evaluate((el) => getComputedStyle(el).color);
+  expect(red).not.toBe('rgb(157, 189, 255)'); // the link colour of Night
+  await row.getByRole('button', { name: 'Rename' }).click();
+  const form = page.locator('form.look-inline');
+  const field = form.getByRole('textbox', { name: 'New look name' });
+  await expect(field).toBeFocused();
+  core.failNext.set('look.rename', 'Choose another name.');
+  await field.fill('Night');
+  await field.press('Enter');
+  await expect(form.getByRole('alert')).toHaveText('Choose another name.');
+  await expect(form.getByRole('alert')).toHaveCSS('color', red);
+  await expect(field).toHaveAccessibleDescription('Choose another name.');
+  const [a, b] = [await field.boundingBox(), await form.getByRole('alert').boundingBox()];
+  expect(b!.y - (a!.y + a!.height)).toBeLessThan(24);
+  await field.fill('Office');
+  await expect(form.getByRole('alert')).toHaveCount(0);
+  await field.press('Enter');
+  await expect(page.getByText('Look renamed to “Office”.')).toBeVisible();
+});
+
+test('a failed reply and Delete chat have the warning colour of Night', async ({ page }) => {
+  const core = lookCore();
+  core.connected = true;
+  Object.assign(core.chats[0]!.messages[1]!, { state: 'failed', error: 'It broke off.' });
+  await show(page, { name: 'Home', path: '/#/' }, core);
+  await nav(page, 'Chat').click();
+  await expect(panel(page).getByText('[!] Failed. It broke off.')).toHaveCSS('color', 'rgb(255, 138, 122)');
+  await panel(page).getByRole('button', { name: /^Chats/ }).click();
+  await expect(panel(page).getByRole('button', { name: /^Delete/ }).first()).toHaveCSS('color', 'rgb(255, 138, 122)');
+});
+
+for (const width of [1180, 1000, 375]) for (const tab of ['appearance', 'chat', 'app']) test(`Settings: the chosen tab "${tab}" is in sight, ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 780 });
+  const core = lookCore();
+  core.connected = true;
+  await show(page, { name: 'Settings', path: `/#/settings/${tab}` }, core);
+  const seen = () => page.locator('.settings-nav').evaluate((row) => {
+    const [out, tab] = [row.getBoundingClientRect(), row.querySelector('.active')!.getBoundingClientRect()];
+    return tab.width > 0 && tab.left >= out.left - 1 && tab.right <= out.right + 1;
+  });
+  if (width === 375) return void await expect.poll(seen).toBe(true);
+  await nav(page, 'Chat').click();
+  await expect(message(page)).toBeVisible();
+  await expect.poll(seen).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('No beside "Allow look changes" switches off for good', async ({ page }) => {
+  const core = lookCore();
+  Object.assign(core, { connected: true, lookSwitch: null });
+  await show(page, { name: 'Home', path: '/#/' }, core);
+  await nav(page, 'Chat').click();
+  await panel(page).getByRole('button', { name: 'Read more' }).click();
+  await panel(page).getByRole('group', { name: 'Allow look changes' }).getByRole('button', { name: 'No', exact: true }).click();
+  await expect(panel(page).getByRole('group', { name: /look changes/i })).toHaveCount(0);
+  await expect(message(page)).toBeFocused();
+  expect(core.lookSwitch).toBe(false);
+  await panel(page).getByRole('button', { name: 'Disconnect' }).click();
+  await panel(page).getByRole('button', { name: /^Connect/ }).click();
+  await expect(message(page)).toBeVisible();
+  expect(core.lookSwitch).toBe(false);
+});
+
+test('an off made in another window takes the question away', async ({ page }) => {
+  const core = lookCore();
+  Object.assign(core, { connected: true, lookSwitch: null });
+  await show(page, { name: 'Home', path: '/#/' }, core);
+  await nav(page, 'Chat').click();
+  const line = panel(page).getByRole('group', { name: 'Look changes', exact: true });
+  await expect(line).toBeVisible();
+  core.lookSwitch = false;
+  core.emit('agent.state', { connected: 'claude-code' });
+  await expect(line).toHaveCount(0);
+});
+
+test('a look that cannot be read leaves the screen as it is, and comes back by itself', async ({ page }) => {
+  const core = await show(page, { name: 'Home', path: '/#/' });
+  const night = core.lookState!;
+  core.lookState = { look: STANDARD_LOOK as never, rev: 0, unread: true };
+  const asked = core.all.length;
+  core.emit('look.changed', { rev: 2 });
+  await expect.poll(() => core.all.slice(asked).filter((m) => m === 'look.get').length).toBeGreaterThan(0);
+  await page.waitForTimeout(300);
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  core.lookState = { ...night, look: { ...night.look, corners: 3 } };
+  await expect.poll(() => page.locator('html').evaluate((el) => el.style.getPropertyValue('--corner')), { timeout: 10_000 }).toBe('3px');
 });

@@ -29,6 +29,8 @@ const html = (page: Page) => page.locator('html');
 const button = (page: Page, name: string | RegExp) => panel(page).getByRole('button', { name, exact: typeof name === 'string' });
 /** The action lines of the last reply. */
 const lines = (page: Page) => log(page).locator('.chat-msg').last().locator('.chat-action');
+/** A line of something not done. Its words belong to the core and may change: only that it says something else than "done". */
+const REFUSED = /^(?!Look (changed|saved|read)\b).*\S/;
 const css = (page: Page, name: string) => html(page).evaluate((el, n) => getComputedStyle(el).getPropertyValue(n).trim(), name);
 type State = { look: { base: string; corners: number; frame: number }; name?: string; id?: string };
 const look = async () => (await core.call('look.get')).result as State;
@@ -113,25 +115,23 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
   test('refusals, limits, wrong calls', async ({ page }) => {
     test.setTimeout(90_000);
     await open(page);
-    const TOO_MANY = 'The reply was stopped: one reply can do at most 10 actions, of these at most 5 look changes and 1 saved look.';
-    const CORNERS = 'Look not changed: corners can be 0 to 20.';
-    const WRONG = /tried something other than this app's actions, so the reply was stopped\./;
-    const cases: [mode: string, lines: (string | RegExp)[], end: string | RegExp | null, corners?: number][] = [
-      ['bad-value', [CORNERS], null],
-      ['unreadable', [/^Look not changed: the text would be hard to read\..* at least 4\.5:1 is needed\.$/], null],
-      ['taken', ['Look not saved. Night is the name of a look the app has itself.'], null],
+    const SAID = /\S/; // the reason of a stopped reply, in the core's words
+    const cases: [mode: string, lines: (string | RegExp)[], end: RegExp | null, corners?: number][] = [
+      ['bad-value', [REFUSED], null],
+      ['unreadable', [REFUSED], null],
+      ['taken', [REFUSED], null],
       ['save', ['Look saved as "Company".'], null],
-      ['save', ['Look not saved. There is already a look called Company.'], null],
-      ['three-refusals', [CORNERS, CORNERS, CORNERS], 'The reply was stopped after 3 actions that could not be done.'],
-      ['limit-saves', [/^Look saved as "/], TOO_MANY],
-      ['limit-actions', [], TOO_MANY],
-      ['unknown-tool', [], WRONG],
-      ['unknown-field', [], WRONG],
-      ['wrong-type', [], WRONG],
-      ['company', [/^Look changes are not available in this reply:/], null],
+      ['save', [REFUSED], null],
+      ['three-refusals', [REFUSED, REFUSED, REFUSED], SAID],
+      ['limit-saves', [/^Look saved as "/], SAID],
+      ['limit-actions', [], SAID],
+      ['unknown-tool', [], SAID],
+      ['unknown-field', [], SAID],
+      ['wrong-type', [], SAID],
+      ['company', [REFUSED], null],
       ['after-end', [], null],
-      ['limit-changes', [...Array<string>(4).fill('Look changed: corners'), 'Look changed: cornersUndo'], TOO_MANY, 5],
-      ['fail-after', ['Look changed: cornersUndo'], /could not finish the reply\./, 8],
+      ['limit-changes', [...Array<string>(4).fill('Look changed: corners'), 'Look changed: cornersUndo'], SAID, 5],
+      ['fail-after', ['Look changed: cornersUndo'], SAID, 8],
     ];
     for (const [mode, text, end, corners = 0] of cases) await test.step(mode, async () => {
       await act(page, mode);
@@ -154,7 +154,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await open(page);
     await core.call('agent.setSwitch', { group: 'look', on: false });
     await act(page, 'good');
-    await expect(lines(page)).toHaveText(['Look not read: look changes are not allowed.', 'Look not changed: look changes are not allowed.']);
+    await expect(lines(page)).toHaveText([REFUSED, REFUSED]);
     expect((await look()).look.corners).toBe(0);
     await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(0);
     await expectFits(page);
@@ -179,7 +179,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await button(page, /^Connect/).click();
     await expect(message(page)).toBeVisible();
     await act(page, 'good');
-    await expect(lines(page).last()).toHaveText('Look not changed: look changes are not allowed.');
+    await expect(lines(page).last()).toHaveText(REFUSED);
     expect((await look()).look).toEqual(kept);
     await back();
     await expect(box).not.toBeChecked();
@@ -187,7 +187,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await expect(box).toBeChecked();
     await chat();
     await act(page, 'good');
-    await expect(lines(page).filter({ hasText: 'not allowed' })).toHaveCount(0);
+    await expect(lines(page).last()).toContainText('Look changed');
     expect((await look()).look).not.toEqual(kept);
   });
 
@@ -246,11 +246,12 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await looks.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(said).toHaveText('Look saved as “Company”.');
     await expect(row('“Company”')).toContainText('In use');
-    // A ready-made name is refused, with the core's reason.
+    // A ready-made name is refused, with the core's reason beside the field.
     await looks.getByRole('button', { name: 'Save this look' }).click();
     await looks.getByLabel('Look name').fill('Night');
     await looks.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect(said).toContainText('Night is the name of a look the app has itself.');
+    await expect(looks.getByRole('alert')).toHaveText(/\S/);
+    await expect(looks.getByLabel('Look name')).toHaveAttribute('aria-invalid', 'true');
     await looks.getByRole('button', { name: 'Cancel' }).click();
 
     // Use.

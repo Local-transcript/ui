@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useApp, type SettingsTab } from '../store.tsx';
 import { groupByTier, type CatalogModel } from '../../asr/model-tiers';
 import {
@@ -200,6 +200,21 @@ export function Settings(): React.JSX.Element {
     if (route.name === 'settings' && route.tab) setTab(route.tab);
   }, [route]);
   const tab = picked === 'chat' && !hasLooks ? 'models' : picked;
+
+  // Where the tabs are a row that scrolls (narrow window, chat open), the chosen
+  // one is brought into sight. Only sideways, and only when it is not all there.
+  const sections = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const row = sections.current!;
+    const chosen = row.querySelector('.active')!;
+    const observer = new ResizeObserver(() => {
+      const [out, in_] = [row.getBoundingClientRect(), chosen.getBoundingClientRect()];
+      if (in_.left < out.left || in_.right > out.right) row.scrollLeft += in_.left - out.left - (out.width - in_.width) / 2;
+    });
+    observer.observe(row);
+    observer.observe(chosen);
+    return () => observer.disconnect();
+  }, [tab, hasLooks]);
   const [autoCheck, setAutoCheckState] = useState(getAutoCheck);
   const [updateBusy, setUpdateBusy] = useState<'checking' | 'installing' | null>(null);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
@@ -302,7 +317,7 @@ export function Settings(): React.JSX.Element {
       </div>
 
       <div className="settings-layout">
-      <nav className="settings-nav" aria-label="Settings sections">
+      <nav ref={sections} className="settings-nav" aria-label="Settings sections">
         {SECTIONS.filter(([id]) => id !== 'chat' || hasLooks).map(([id, label, hint]) => (
           <button
             key={id}

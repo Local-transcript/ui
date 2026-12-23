@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { applyLook, isSaved, LOOK_CHANGED, lookApi, readLook, type LookEntry, type LookState } from '../look';
+import { drawAnswer, isSaved, isUnread, LOOK_CHANGED, lookApi, readLookAgain, type LookEntry, type LookState } from '../look';
+import { loadAppearance } from '../theme';
+
+/** What happened last. `at`: the name form a refusal belongs to. `inUse`: true only while this look is on. */
+interface Note { text: string; failed?: boolean; at?: 'save' | 'rename'; inUse?: string }
 
 /** Core-owned looks and the always available route back to the standard look. */
 export function LookSettings(): React.JSX.Element | null {
@@ -13,72 +17,63 @@ export function LookSettings(): React.JSX.Element | null {
   const [rename, setRename] = useState('');
   const [deleting, setDeleting] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
+  const [note, setNote] = useState<Note | null>(null);
 
   const refresh = async (): Promise<void> => {
-    const [current, list] = await Promise.all([lookApi.get(), lookApi.list()]);
+    const [current, list] = await Promise.all([drawAnswer(), lookApi.list()]);
     setState(current);
     setEntries(list);
-    applyLook(readLook(current.look));
+    setAvailable(true);
   };
+  // Also when the first read failed: the look may be readable again by now.
   useEffect(() => {
-    let live = true;
-    void Promise.all([lookApi.get(), lookApi.list()]).then(([current, list]) => {
-      if (!live) return;
-      setState(current);
-      setEntries(list);
-      applyLook(readLook(current.look));
-      setAvailable(true);
-    }).catch(() => { if (live) setAvailable(false); });
-    return () => { live = false; };
+    const read = (): void => void refresh().catch((err) => {
+      setAvailable((was) => was ?? false);
+      if (isUnread(err)) readLookAgain(loadAppearance());
+    });
+    read();
+    window.addEventListener(LOOK_CHANGED, read);
+    return () => window.removeEventListener(LOOK_CHANGED, read);
   }, []);
-  useEffect(() => {
-    if (!available) return;
-    const changed = (): void => void refresh().catch(() => undefined);
-    window.addEventListener(LOOK_CHANGED, changed);
-    return () => window.removeEventListener(LOOK_CHANGED, changed);
-  }, [available]);
 
   if (available === null || available === false) return null;
 
-  const useEntry = async (entry: LookEntry): Promise<void> => {
-    setBusy(true); setMessage('');
-    try {
-      await lookApi.use(entry.id);
-      await refresh();
-      setMessage(`${entry.name} is in use.`);
-    } catch (error) { setMessage(String(error)); }
+  const run = async (work: () => Promise<Note>, failedAt?: Note['at']): Promise<void> => {
+    setBusy(true); setNote(null);
+    try { setNote(await work()); }
+    catch (error) { setNote({ text: String(error), failed: true, at: failedAt }); }
     finally { setBusy(false); }
   };
-  const save = async (replace = false): Promise<void> => {
-    setBusy(true); setMessage('');
-    try {
-      await lookApi.save(name.trim(), replace);
-      setName(''); setSaving(false); setReplaceId(null);
-      await refresh();
-      setMessage(`Look saved as “${name.trim()}”.`);
-    } catch (error) { setMessage(String(error)); }
-    finally { setBusy(false); }
-  };
-  const renameEntry = async (entry: LookEntry): Promise<void> => {
-    setBusy(true); setMessage('');
-    try {
-      await lookApi.rename(entry.id, rename.trim());
-      setEditing(null); await refresh();
-      setMessage(`Look renamed to “${rename.trim()}”.`);
-    } catch (error) { setMessage(String(error)); }
-    finally { setBusy(false); }
-  };
-  const deleteEntry = async (entry: LookEntry): Promise<void> => {
-    setBusy(true); setMessage('');
-    try {
-      await lookApi.remove(entry.id);
-      setDeleting(null); await refresh();
-      setMessage(`Look “${entry.name}” deleted.`);
-    } catch (error) { setMessage(String(error)); }
-    finally { setBusy(false); }
-  };
+  const useEntry = (entry: LookEntry): Promise<void> => run(async () => {
+    await lookApi.use(entry.id);
+    await refresh();
+    return { text: `${entry.name} is in use.`, inUse: entry.id };
+  });
+  const save = (replace = false): Promise<void> => run(async () => {
+    await lookApi.save(name.trim(), replace);
+    setName(''); setSaving(false); setReplaceId(null);
+    await refresh();
+    return { text: `Look saved as “${name.trim()}”.` };
+  }, 'save');
+  const renameEntry = (entry: LookEntry): Promise<void> => run(async () => {
+    await lookApi.rename(entry.id, rename.trim());
+    setEditing(null);
+    await refresh();
+    return { text: `Look renamed to “${rename.trim()}”.` };
+  }, 'rename');
+  const deleteEntry = (entry: LookEntry): Promise<void> => run(async () => {
+    await lookApi.remove(entry.id);
+    setDeleting(null);
+    await refresh();
+    return { text: `Look “${entry.name}” deleted.` };
+  });
 
+  /** A refused name is said beside its field. */
+  const nameError = (at: Note['at']): React.JSX.Element | null =>
+    note?.failed && note.at === at ? <p id="look-name-error" className="error small" role="alert">{note.text}</p> : null;
+  const refused = (at: Note['at']): object => (note?.failed && note.at === at ? { 'aria-invalid': true, 'aria-describedby': 'look-name-error' } : {});
+  // "In use" is over when another look came since: the shortcut, the chat, another window.
+  const below = note && !note.at && (!note.inUse || note.inUse === state?.id) ? note : null;
   const duplicate = entries.find((entry) => isSaved(entry) && entry.name.toLowerCase() === name.trim().replace(/\s+/g, ' ').toLowerCase());
   return (
     <section className="card look-settings" aria-label="Look">
@@ -100,20 +95,21 @@ export function LookSettings(): React.JSX.Element | null {
               {isSaved(entry) && (editing === entry.id ? (
                 <form className="look-inline" onSubmit={(event) => { event.preventDefault(); void renameEntry(entry); }}>
                   <label className="sr-only" htmlFor={`rename-look-${entry.id}`}>New look name</label>
-                  <input id={`rename-look-${entry.id}`} className="input" value={rename} onChange={(event) => setRename(event.target.value)} />
+                  <input id={`rename-look-${entry.id}`} className="input" value={rename} onChange={(event) => { setRename(event.target.value); setNote(null); }} autoFocus {...refused('rename')} />
                   <button className="btn btn-sm" type="submit" disabled={busy}>Save name</button>
-                  <button className="btn btn-sm" type="button" onClick={() => setEditing(null)}>Cancel</button>
+                  <button className="btn btn-sm" type="button" onClick={() => { setEditing(null); setNote(null); }}>Cancel</button>
+                  {nameError('rename')}
                 </form>
               ) : deleting === entry.id ? (
                 <div className="look-inline">
                   <span>Delete this look?</span>
-                  <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void deleteEntry(entry)}>Delete</button>
+                  <button className="btn btn-sm btn-danger" type="button" disabled={busy} onClick={() => void deleteEntry(entry)}>Delete</button>
                   <button className="btn btn-sm" type="button" onClick={() => setDeleting(null)}>Cancel</button>
                 </div>
               ) : (
                 <div className="look-tools">
-                  <button className="btn btn-sm" type="button" disabled={busy} onClick={() => { setEditing(entry.id); setRename(entry.name); }}>Rename</button>
-                  <button className="btn btn-sm" type="button" disabled={busy} onClick={() => setDeleting(entry.id)}>Delete</button>
+                  <button className="btn btn-sm" type="button" disabled={busy} onClick={() => { setEditing(entry.id); setRename(entry.name); setNote(null); }}>Rename</button>
+                  <button className="btn btn-sm btn-danger" type="button" disabled={busy} onClick={() => setDeleting(entry.id)}>Delete</button>
                 </div>
               ))}
             </div>
@@ -125,7 +121,7 @@ export function LookSettings(): React.JSX.Element | null {
           const standard = entries.find((entry) => entry.id === 'standard');
           if (standard) void useEntry(standard);
         }}>Standard look</button>
-        <button type="button" className="btn" disabled={busy || saving} onClick={() => { setSaving(true); setMessage(''); }}>Save this look…</button>
+        <button type="button" className="btn" disabled={busy || saving} onClick={() => { setSaving(true); setNote(null); }}>Save this look…</button>
       </div>
       {saving && (
         <form className="look-save" onSubmit={(event) => {
@@ -135,14 +131,15 @@ export function LookSettings(): React.JSX.Element | null {
         }}>
           <label className="field-label" htmlFor="look-save-name">Look name</label>
           <div className="row wrap">
-            <input id="look-save-name" className="input" value={name} onChange={(event) => { setName(event.target.value); setReplaceId(null); }} autoFocus />
+            <input id="look-save-name" className="input" value={name} onChange={(event) => { setName(event.target.value); setReplaceId(null); setNote(null); }} autoFocus {...refused('save')} />
             <button type="submit" className="btn" disabled={busy || !name.trim()}>{replaceId ? 'Replace look' : 'Save'}</button>
-            <button type="button" className="btn" onClick={() => { setSaving(false); setName(''); setReplaceId(null); }}>Cancel</button>
+            <button type="button" className="btn" onClick={() => { setSaving(false); setName(''); setReplaceId(null); setNote(null); }}>Cancel</button>
           </div>
+          {nameError('save')}
           {duplicate && <p className="warn" role="alert">There is already a look called “{duplicate.name}”. Replace it?</p>}
         </form>
       )}
-      <p className="muted small" role="status" aria-live="polite">{message}</p>
+      <p className={`small ${below?.failed ? 'error' : 'muted'}`} role="status" aria-live="polite">{below?.text}</p>
     </section>
   );
 }

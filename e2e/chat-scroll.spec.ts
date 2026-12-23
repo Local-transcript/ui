@@ -154,3 +154,27 @@ test('a font that loads late: the chat stays at its last line', async ({ page })
   await expect.poll(async () => (await place(page)).height).not.toBe(before);
   await atEnd(page);
 });
+
+/**
+ * The desktop web view (WebKit) goes on drawing the messages at the old place
+ * when the panel loses "sticky" while its text gets shorter: the chat looks
+ * empty. Chromium does not, so this holds the rule and not the picture.
+ */
+test('the panel is sticky at every width, and does not move on a narrow window', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 780 });
+  await open(page, NIGHT_LOOK, true);
+  for (const [width, height] of [[1180, 780], [900, 780], [375, 780], [375, 420], [1180, 780]] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(panel(page)).toHaveCSS('position', 'sticky');
+    await atEnd(page);
+    if (width > 980) continue;
+    const moved = await panel(page).evaluate((el) => {
+      const now = el.getBoundingClientRect().top;
+      el.style.position = 'static';
+      const free = el.getBoundingClientRect().top;
+      el.style.position = '';
+      return now - free;
+    });
+    expect(moved).toBe(0);
+  }
+});

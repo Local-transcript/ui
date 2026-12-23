@@ -8,7 +8,7 @@
  */
 import { agentApi, errorText, isBlocked, isOldCore, isUnclear, isUnreachable, type AgentAction, type AgentApi, type AgentStatus, type Chat, type ChatSummary } from '../platform/agent';
 import { isCoreApp } from '../platform/core';
-import { applyLook, lookApi, readLook } from './look';
+import { drawAnswer, lookApi } from './look';
 
 export const POLL_MS = 250;
 /** Failed polls in a row before the panel says so. */
@@ -69,6 +69,8 @@ export class AgentChat {
   /** The user (or the first load) has chosen what is on screen. */
   private picked = false;
   private refreshes = 0;
+  /** The connect, disconnect or switch under way; never fails. */
+  private changing: Promise<unknown> = Promise.resolve();
   /** The last use of the look switch, done or not: Connect and Disconnect wait for it. */
   private switched: Promise<unknown> = Promise.resolve();
   /** Requests for a chat are numbered: a late, older answer is dropped. */
@@ -179,10 +181,31 @@ export class AgentChat {
   private async change(call: Promise<AgentStatus>): Promise<void> {
     this.refreshes++;
     this.set({ checking: false });
+    this.changing = call.catch(() => undefined);
     const status = await call;
     this.refreshes++;
     this.set({ checking: false });
     await this.show(status);
+  }
+
+  /** What the core says now, after our own changes: an answer from before one is asked for again. */
+  private async statusNow(): Promise<AgentStatus> {
+    for (;;) {
+      await this.changing;
+      const before = this.refreshes;
+      const status = await this.api.status();
+      if (before === this.refreshes) return status;
+    }
+  }
+
+  /** The core reported a connect, a disconnect or a switch: maybe of another window. */
+  async stateChanged(): Promise<void> {
+    if (this.state.phase !== 'ready' && this.state.phase !== 'loading') return;
+    try {
+      const status = await this.statusNow();
+      const what = (s: AgentStatus | null): string => JSON.stringify([s?.connected, s?.switches]);
+      if (this.state.restart !== 'working' && (this.state.checking || what(status) !== what(this.state.status))) await this.change(Promise.resolve(status));
+    } catch { /* the next check says so */ }
   }
 
   /** The panel already shows why this agent cannot be used. */
@@ -348,9 +371,22 @@ export class AgentChat {
     }
   }
 
+  /** Asks first: it may have been switched off in another window since this one drew the question. */
   async allowLookChanges(): Promise<void> {
     if (!this.state.status?.actions?.includes('look') || this.state.status.switches?.look !== null) return;
+    try {
+      const status = await this.statusNow();
+      if (status.switches?.look !== null) return await this.change(Promise.resolve(status));
+    } catch (err) {
+      return this.failed(err);
+    }
     const failure = await this.setLookChanges(true);
+    if (failure) this.set({ error: failure.message });
+  }
+
+  /** "No" to the look question: off, as with the switch in Settings, so nothing asks again. */
+  async refuseLookChanges(): Promise<void> {
+    const failure = await this.setLookChanges(false);
     if (failure) this.set({ error: failure.message });
   }
 
@@ -385,8 +421,7 @@ export class AgentChat {
   async undoAction(action: AgentAction): Promise<void> {
     if (!action.undoable) return;
     try {
-      const result = await lookApi.undo(action.change);
-      applyLook(readLook(result.look));
+      await drawAnswer(() => lookApi.undo(action.change));
       await this.refreshCurrent();
     } catch (err) { this.set({ error: errorText(err) }); }
   }

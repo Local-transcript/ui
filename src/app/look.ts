@@ -19,7 +19,7 @@ export const STANDARD_COLOURS = {
   text: '#000000',
   muted: '#5c5a60', // secondary text
   faint: '#8a8790', // placeholder and disabled text
-  link: '#c2185b', // links, times, errors
+  link: '#c2185b', // links, times; errors too while it is a red (see `danger`)
   line: '#000000', // frames
   rule: '#d6d3d9', // thin lines between rows
   bar: '#000000', // title bars, footer, recording screen
@@ -58,7 +58,7 @@ export interface Look {
   motion: boolean;
   fonts: { titles: TitleFont; text: TextFont };
 }
-export interface LookState { look: Look; name?: string; id?: string; rev: number; fallback?: boolean }
+export interface LookState { look: Look; name?: string; id?: string; rev: number; fallback?: boolean; /** The stored look cannot be read right now; `look` is only the standard one. */ unread?: true }
 export interface LookEntry { id: string; name: string; readyMade: boolean; look: Look }
 
 /** A look the person saved. The core also lists their last own look ("Your last look"), which can only be used. */
@@ -78,11 +78,30 @@ export const lookApi = {
   undo: (change?: number) => coreCall<LookState>('look.undo', change === undefined ? {} : { change }),
 };
 
+/** The core has a look but cannot read it right now: no reason to draw another one. */
+class UnreadLook extends Error {
+  constructor() { super('The look cannot be read right now. Try again in a moment.'); }
+}
+export const isUnread = (err: unknown): boolean => err instanceof UnreadLook;
+
+/**
+ * Ask the core for its look, or for a change of it, and draw the answer. If
+ * another look was drawn since the question, this answer may be the older one:
+ * then the core is asked for the look it has now.
+ */
+export async function drawAnswer(ask: () => Promise<LookState> = lookApi.get): Promise<LookState> {
+  const before = drawings;
+  const state = await ask();
+  if (state.unread) throw new UnreadLook();
+  if (before !== drawings) return ask === lookApi.get ? drawAnswer() : drawAnswer().catch(() => state);
+  applyLook(readLook(state.look));
+  return state;
+}
+
 /** Restore the core's canonical standard look; keep the local legacy fallback. */
 export async function restoreStandardLook(): Promise<void> {
   try {
-    const state = await lookApi.use('standard');
-    applyLook(readLook(state.look));
+    await drawAnswer(() => lookApi.use('standard'));
   } catch {
     // Drawn all the same; a core without looks must not seem to have one.
     applyLook(STANDARD_LOOK, active === null);
@@ -268,6 +287,18 @@ const TOKEN: Record<LookColour, string> = {
   dots: '--pink-deep', dotsQuiet: '--rule-deep',
 };
 
+/** Reds for errors and Delete, for looks whose links have another colour. */
+const REDS = { light: ['#c2185b', '#a3123f', '#7d0d2f'], dark: ['#ff8a7a', '#ffb4a8', '#ffd6cf'] };
+const isRed = (hex: string): boolean => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+  return r > g + 60 && r > b + 60;
+};
+/** The colour of errors and Delete: the link colour if that is a red, else a red that can be read wherever they stand. */
+export function danger({ base, colors: c }: Look): string {
+  if (isRed(c.link)) return c.link;
+  return REDS[base].find((red) => [c.page, c.surface, c.panel, c.wash].every((on) => readablePair(red, on))) ?? c.link;
+}
+
 /** Colours that the older settings could already change; alone they do not make "own colours". */
 const TINTS: ReadonlySet<LookColour> = new Set(['brand', 'accent', 'wash', 'dots', 'barMark', 'onBrand', 'onAccent']);
 
@@ -288,6 +319,7 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
   for (const name of LOOK_COLOURS) vars[TOKEN[name]] = c[name];
   // Frames of controls on a title bar, where the usual line would not be seen.
   vars['--bar-line'] = contrast(c.line, c.bar) >= 1.5 ? c.line : c.onBar;
+  if (danger(look) !== c.link) vars['--danger'] = danger(look);
   vars['--off-stripe'] = offStripe(c.faint, c.surface, c.rule);
   vars['--record-lamp'] = contrast(c.accent, c.bar) >= 3 ? c.accent : c.onBar;
   vars['--select-block'] = c.bar;
@@ -339,6 +371,8 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
 }
 
 let active: Look | null = null;
+/** Counts the looks drawn: an answer asked for before the last one may be out of date. */
+let drawings = 0;
 const watchers = new Set<() => void>();
 
 /** The look on screen; null while the core has no looks (or has not said so yet). */
@@ -365,6 +399,7 @@ export function applyLook(look: Look, converted = false, root: HTMLElement = doc
   const next = converted ? null : look;
   if (JSON.stringify(next) === JSON.stringify(active)) return;
   active = next;
+  drawings++;
   watchers.forEach((changed) => changed());
 }
 
@@ -398,7 +433,7 @@ let trying = false;
 /** Read the core's look and draw it. False: this core has no looks, so the older setting is drawn. */
 async function drawCoreLook(legacy: Appearance): Promise<boolean> {
   try {
-    applyLook(readLook((await inTime(READ_MS, lookApi.get())).look));
+    await inTime(READ_MS, drawAnswer());
     return true;
   } catch (err) {
     if (!isOldCore(err)) throw err;

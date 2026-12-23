@@ -8,7 +8,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { errorText } from '../platform/agent';
 import { isCoreApp } from '../platform/core';
-import { activeLook, applyLook, fromAppearance, lookApi, readLook, STANDARD_COLOURS, watchLook, type Look, type LookChanges } from './look';
+import { activeLook, applyLook, drawAnswer, fromAppearance, isUnread, lookApi, STANDARD_COLOURS, watchLook, type Look, type LookChanges } from './look';
 import { contrast, loadAppearance, mix, readablePair, saveAppearance, textOn, type Appearance } from './theme';
 
 /** A look as the five controls show it. */
@@ -101,7 +101,7 @@ async function send(): Promise<void> {
       const look = activeLook();
       if (!look) break;
       const changes = changesFor(sending, look);
-      if (Object.keys(changes).length) applyLook(readLook((await lookApi.set(changes)).look));
+      if (Object.keys(changes).length) await drawAnswer(() => lookApi.set(changes));
     }
   } finally {
     [sending, wanted, work] = [{}, {}, null];
@@ -113,7 +113,7 @@ async function send(): Promise<void> {
 export async function changeAppearance(patch: Partial<Appearance>): Promise<void> {
   if (!activeLook() && isCoreApp()) {
     // Looks the app could not read before (the core was away): never go around them.
-    await lookApi.get().then((current) => { if (current?.look) applyLook(readLook(current.look)); }).catch(() => undefined);
+    await drawAnswer().catch((err) => { if (isUnread(err)) throw err; });
   }
   if (!activeLook()) {
     const next = { ...loadAppearance(), ...patch };

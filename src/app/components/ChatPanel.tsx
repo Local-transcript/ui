@@ -356,16 +356,29 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
           {askLook && (messages.length === 0 || reading) && (
             <div ref={permission} tabIndex={-1} className="warn look-permission" role="group" aria-label="Allow look changes">
               <p>{LOOK_NOTICE} {LOOK_SENT}</p>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  field.current?.focus();
-                  void agentChat.allowLookChanges();
-                }}
-              >
-                Allow look changes
-              </button>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    field.current?.focus();
+                    void agentChat.allowLookChanges();
+                  }}
+                >
+                  Allow look changes
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  title="Stays off. You can switch it on in Settings, Chat."
+                  onClick={() => {
+                    field.current?.focus();
+                    void agentChat.refuseLookChanges();
+                  }}
+                >
+                  No
+                </button>
+              </div>
             </div>
           )}
           {messages.length === 0 && (!s.chatId || s.chat) && !agent.usable && <p className="muted">No messages yet.</p>}
