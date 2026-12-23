@@ -8,6 +8,9 @@
  */
 import { coreCall, NoAnswer, within } from './core';
 
+/** Event name stays here with the only agent protocol calls. */
+export const AGENT_ACTION_EVENT = 'agent.action';
+
 export interface AgentInfo {
   id: string;
   name: string;

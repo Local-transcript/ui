@@ -15,6 +15,7 @@ import { useQuickRecord } from './quick-record';
 import { remindToRecord, usePrefsVersion } from './preferences';
 import { useUpcoming } from './upcoming';
 import { agentChat } from './agent-chat';
+import { AGENT_ACTION_EVENT } from '../platform/agent';
 import { ChatPanel } from './components/ChatPanel.tsx';
 import { restoreStandardLook } from './look';
 import { applyLook, lookApi, readLook } from './look';
@@ -49,7 +50,7 @@ function Shell(): React.JSX.Element {
       running = true;
       try {
         const events = await pollCoreEvents();
-        if (events.some((event) => event.type === 'agent.action')) void agentChat.refreshCurrent();
+        if (events.some((event) => event.type === AGENT_ACTION_EVENT)) void agentChat.refreshCurrent();
         if (events.some((event) => event.type === 'look.changed')) {
           const current = await lookApi.get();
           if (active) applyLook(readLook(current.look));
