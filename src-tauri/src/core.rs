@@ -262,6 +262,17 @@ async fn replace_if_incompatible(client: Client, launch: &Launch) -> Result<Clie
     wait_for_core().await
 }
 
+/// Whether a call that failed with `error` may be made again on a new
+/// connection. "The core closed the connection." can also mean that the core
+/// already did it: a message or a transcript must not go out twice, so those
+/// are repeated only when the call was never handed over.
+fn may_repeat(method: &str, error: &str) -> bool {
+    match method {
+        "agent.send" | "summary.run" | "summary.text" => error == "The connection to the core is closed.",
+        _ => error.contains("connection"),
+    }
+}
+
 impl CoreState {
     /// Called once from `lib.rs` setup; the launch plan (which may copy the
     /// core out of an AppImage) is worked out on first use, off the main thread.
@@ -294,12 +305,16 @@ impl CoreState {
         Ok(c)
     }
 
-    /// One call; a broken connection (core restarted) is reopened once.
+    /// One call; a broken connection (core restarted) is reopened once, and
+    /// the call repeated when that is safe (`may_repeat`).
     pub async fn call(&self, method: &str, params: Value, binary: Option<Vec<u8>>) -> Result<(Value, Option<Vec<u8>>), String> {
         let client = self.client().await?;
         match client.call_raw(method, params.clone(), binary.clone()).await {
             Err(e) if e.message.contains("connection") => {
                 *self.client.lock().await = None;
+                if !may_repeat(method, &e.message) {
+                    return Err(e.message);
+                }
                 let client = self.client().await?;
                 client.call_raw(method, params, binary).await.map_err(|e| e.message)
             }
@@ -386,6 +401,20 @@ mod tests {
         assert_eq!(staged.diarize_dir.as_deref(), Some(stage.join("diarize").as_path()));
         assert!(stage.join("diarize/models/seg.onnx").is_file());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_message_or_summary_the_core_may_have_received_is_not_repeated() {
+        let (unsent, unclear) = ("The connection to the core is closed.", "The core closed the connection.");
+        for method in ["agent.send", "summary.run", "summary.text"] {
+            assert!(super::may_repeat(method, unsent), "{method}");
+            assert!(!super::may_repeat(method, unclear), "{method}");
+            assert!(!super::may_repeat(method, "The provider refused the connection."), "{method}");
+        }
+        for method in ["agent.chat", "agent.status", "core.shutdown", "db.put"] {
+            assert!(super::may_repeat(method, unsent) && super::may_repeat(method, unclear), "{method}");
+            assert!(!super::may_repeat(method, "Not found"), "{method}");
+        }
     }
 
     #[test]

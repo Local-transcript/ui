@@ -22,7 +22,8 @@ class CoreClient {
       this.buf = Buffer.concat([this.buf, d]);
       this.drain();
     });
-    // As in ltc-protocol: a lost connection fails every waiting call.
+    // As in ltc-protocol (contract 1.4): a lost connection fails every waiting
+    // call, and a later one at once, with another text.
     sock.on('error', () => undefined);
     sock.on('close', () => {
       this.closed = true;
@@ -139,7 +140,7 @@ export class TestCore {
     return this.client;
   }
 
-  /** One call; a broken connection (core restarted) is reopened once, as in `src-tauri/src/core.rs`. */
+  /** One call; a broken connection is reopened once and the call repeated when safe, as in `src-tauri/src/core.rs`. */
   async call(method: string, params: unknown = {}, binary?: Buffer): Promise<{ result: unknown; binary?: Buffer }> {
     const client = await this.connected();
     try {
@@ -147,6 +148,8 @@ export class TestCore {
     } catch (err) {
       if (!/connection/.test((err as Error).message)) throw err;
       if (this.client === client) this.client = undefined;
+      const once = ['agent.send', 'summary.run', 'summary.text'].includes(method);
+      if (once && (err as Error).message !== 'The connection to the core is closed.') throw err;
       return (await this.connected()).call(method, params, binary);
     }
   }
@@ -162,6 +165,14 @@ export class TestCore {
       await new Promise((r) => p.once('exit', r));
       clearTimeout(kill);
     }
+  }
+
+  /** Hold the core still, so that a call reaches it and is not read; then `kill` ends it. */
+  freeze(): void {
+    this.processes.forEach((p) => p.kill('SIGSTOP'));
+  }
+  kill(): void {
+    this.processes.splice(0).forEach((p) => p.kill('SIGKILL'));
   }
 
   async remove(): Promise<void> {
