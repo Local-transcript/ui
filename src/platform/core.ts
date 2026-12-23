@@ -72,6 +72,22 @@ export async function coreCallRaw(
   });
 }
 
+/** A call without an answer in time. Whether the core did it is unknown; a later answer is dropped. */
+export class NoAnswer extends Error {
+  constructor() {
+    super('The background part of the app did not answer. Try again.');
+  }
+}
+
+/** A lost call may never end (the core stopped just before it): wait so long, not longer. */
+export function within<T>(ms: number, call: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new NoAnswer()), ms);
+  });
+  return Promise.race([call, limit]).finally(() => clearTimeout(timer));
+}
+
 type Args = Record<string, unknown> | undefined;
 type Route = (args: Args) => Promise<unknown>;
 

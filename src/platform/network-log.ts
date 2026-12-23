@@ -3,8 +3,8 @@
  * (Settings → Storage & privacy: "Network activity"). Kept on this device
  * (last 30 days, at most 300 entries). Nothing here is ever sent anywhere.
  */
-import { isCoreApp } from './core';
-import { reloadNativeSetting } from './native-settings';
+import { isCoreApp, within } from './core';
+import { reloadNativeSetting, setNativeSetting } from './native-settings';
 import { getPref, setPref } from './prefs';
 
 export interface NetworkEntry {
@@ -42,19 +42,20 @@ export async function refreshNetworkLog(): Promise<void> {
   await reloadNativeSetting(PREF).catch(() => undefined);
 }
 
+/** On the core, new entries wait for each other: each one stores the whole list. */
+let adding: Promise<void> = Promise.resolve();
+const ADD_MS = 5_000; // a lost call must not hold up the next entries
+
 /** Record a connection; `urlOrHost` may be a full URL. Best-effort. */
 export function logNetwork(urlOrHost: string, why: string, sent: string, now = Date.now()): void {
-  const add = (): void => {
-    try {
-      const entry: NetworkEntry = { at: now, host: hostOf(urlOrHost), why, sent };
-      setPref(PREF, JSON.stringify([entry, ...networkLog(now)].slice(0, MAX)));
-    } catch {
-      /* best-effort */
-    }
-  };
-  // The whole list is stored again: start from the core's, not from an old copy.
-  if (isCoreApp()) void refreshNetworkLog().then(add);
-  else add();
+  const entry: NetworkEntry = { at: now, host: hostOf(urlOrHost), why, sent };
+  const list = (): string => JSON.stringify([entry, ...networkLog(now)].slice(0, MAX));
+  if (!isCoreApp()) return setPref(PREF, list());
+  // Start from the core's list, not from an old copy.
+  adding = adding
+    .then(() => within(ADD_MS, refreshNetworkLog()).catch(() => undefined))
+    .then(() => within(ADD_MS, setNativeSetting(PREF, list())))
+    .catch(() => undefined);
 }
 
 export function clearNetworkLog(): void {
