@@ -15,9 +15,45 @@ use ltc_protocol::client::{Client, ConnectError};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
+/// The app's connection, and whether the core has ended it. `Client` alone does
+/// not tell: a call made after the core ended would wait for its answer forever.
+#[derive(Clone)]
+struct Connection {
+    client: Arc<Client>,
+    ended: tokio::sync::watch::Receiver<bool>,
+}
+
+impl Connection {
+    async fn new(client: Client) -> Self {
+        let (tell, ended) = tokio::sync::watch::channel(false);
+        // The events themselves go unused here: the stream is only here to end
+        // with the connection.
+        let events = client.subscribe(&["look.changed"]).await.ok();
+        tauri::async_runtime::spawn(async move {
+            match events {
+                Some(mut events) => {
+                    while events.recv().await.is_some() {}
+                    let _ = tell.send(true);
+                }
+                None => tell.closed().await,
+            }
+        });
+        Self { client: Arc::new(client), ended }
+    }
+
+    async fn call(&self, method: &str, params: Value, binary: Option<Vec<u8>>) -> Result<(Value, Option<Vec<u8>>), String> {
+        let mut ended = self.ended.clone();
+        tokio::select! {
+            biased;
+            answer = self.client.call_raw(method, params, binary) => answer.map_err(|e| e.message),
+            Ok(_) = ended.wait_for(|ended| *ended) => Err("The core closed the connection.".into()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct CoreState {
-    client: Mutex<Option<Arc<Client>>>,
+    client: Mutex<Option<Connection>>,
     app: std::sync::OnceLock<tauri::AppHandle>,
     launch: tokio::sync::OnceCell<Launch>,
     events_started: AtomicBool,
@@ -311,13 +347,15 @@ impl CoreState {
             .clone()
     }
 
-    async fn client(&self) -> Result<Arc<Client>, String> {
+    async fn client(&self) -> Result<Connection, String> {
         let mut guard = self.client.lock().await;
         if let Some(c) = guard.as_ref() {
-            return Ok(c.clone());
+            if !*c.ended.borrow() {
+                return Ok(c.clone());
+            }
         }
         let launch = self.launch().await;
-        let c = Arc::new(connect(&launch).await?);
+        let c = Connection::new(connect(&launch).await?).await;
         *guard = Some(c.clone());
         Ok(c)
     }
@@ -326,16 +364,16 @@ impl CoreState {
     /// the call repeated when that is safe (`may_repeat`).
     pub async fn call(&self, method: &str, params: Value, binary: Option<Vec<u8>>) -> Result<(Value, Option<Vec<u8>>), String> {
         let client = self.client().await?;
-        match client.call_raw(method, params.clone(), binary.clone()).await {
-            Err(e) if e.message.contains("connection") => {
+        match client.call(method, params.clone(), binary.clone()).await {
+            Err(e) if e.contains("connection") => {
                 *self.client.lock().await = None;
-                if !may_repeat(method, &e.message) {
-                    return Err(e.message);
+                if !may_repeat(method, &e) {
+                    return Err(e);
                 }
                 let client = self.client().await?;
-                client.call_raw(method, params, binary).await.map_err(|e| e.message)
+                client.call(method, params, binary).await
             }
-            other => other.map_err(|e| e.message),
+            other => other,
         }
     }
 
@@ -500,5 +538,27 @@ mod live {
         state.call("recordings.writeChunk", chunk, None).await.unwrap();
         let (_, bytes) = state.call("recordings.read", serde_json::json!({ "meetingId": "bridge-test", "track": "" }), None).await.unwrap();
         assert_eq!(bytes.unwrap(), vec![0, 1, 2]);
+    }
+
+    /// The core ends while the app is open (update, crash): the next call must
+    /// reach a new core, not wait forever on the old connection.
+    #[tokio::test]
+    #[ignore]
+    async fn core_bridge_goes_on_after_the_core_was_restarted() {
+        let state = CoreState::default();
+        state.call("core.hello", Value::Null, None).await.unwrap();
+        for wait in [0, 5, 500] {
+            state.call("core.shutdown", Value::Null, None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let mut answered = false;
+            // A core that is still closing may refuse; only waiting forever is wrong.
+            for _ in 0..20 {
+                let call = state.call("core.hello", Value::Null, None);
+                let answer = tokio::time::timeout(Duration::from_secs(10), call).await.expect("the call never came back");
+                if answer.is_ok() { answered = true; break; }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(answered, "no new core after {wait} ms");
+        }
     }
 }
