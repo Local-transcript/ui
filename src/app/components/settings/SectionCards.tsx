@@ -39,6 +39,7 @@ import {
   DEFAULT_SHORTCUTS,
   SHORTCUT_LABELS,
   bindingOf,
+  RESTORE_LOOK,
   resetShortcuts,
   setShortcut,
   type ShortcutId,
@@ -669,11 +670,13 @@ export function AppCards(): React.JSX.Element {
   const [message, setMessage] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[] | null>(null);
   const [binding, setBinding] = useState<ShortcutId | null>(null);
+  const [taken, setTaken] = useState(false);
   const [version, setVersion] = useState<string>('');
   useEffect(() => {
     if (isDesktopApp()) void systemInfo().then((i) => setVersion(i.appVersion)).catch(() => undefined);
   }, []);
   useEffect(() => {
+    setTaken(false);
     if (!binding) return;
     const onKey = (e: KeyboardEvent): void => {
       e.preventDefault();
@@ -681,6 +684,7 @@ export function AppCards(): React.JSX.Element {
       if (e.key === 'Escape') return setBinding(null);
       const b = bindingOf(e);
       if (!b) return;
+      if (b === RESTORE_LOOK) return setTaken(true);
       setShortcut(binding, b);
       setBinding(null);
     };
@@ -776,6 +780,11 @@ export function AppCards(): React.JSX.Element {
             ))}
           </tbody>
         </table>
+        {taken && (
+          <p className="error small" role="alert">
+            {RESTORE_LOOK} always brings back the standard look. Press another key.
+          </p>
+        )}
         <p className="muted small mb-0">Click a key to change it. Esc cancels.</p>
       </section>
       <p className="muted small about">

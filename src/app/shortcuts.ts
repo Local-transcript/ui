@@ -27,6 +27,9 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutId, string> = {
   search: 'Ctrl+F',
 };
 
+/** Always brings back the standard look (App.tsx), so nothing else can have it. */
+export const RESTORE_LOOK = 'Ctrl+Shift+L';
+
 const PREF = 'shortcuts';
 const listeners = new Set<() => void>();
 
