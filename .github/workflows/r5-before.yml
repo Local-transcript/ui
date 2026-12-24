@@ -1,0 +1,62 @@
+name: TEMPORARY installer before-run
+on:
+  push:
+    branches: [team/windows-update]
+    paths: ['.github/workflows/r5-before.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mixed:
+    name: ${{ matrix.kind }} over other, ${{ matrix.way }}, ${{ matrix.load }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [setup, msi]
+        way: [wizard, passive, silent]
+        load: [idle, busy]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v6
+        with:
+          name: release-windows-x64
+          path: new
+          run-id: 51668039777
+          github-token: ${{ github.token }}
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "${{ matrix.kind }}" in setup) n=-setup.exe o=.msi;; msi) n=.msi o=-setup.exe;; esac
+          case "${{ matrix.kind }}/${{ matrix.way }}" in
+            */wizard) way=wizard;; setup/passive) way=/P;; setup/silent) way=/S;; msi/passive) way=/passive;; msi/silent) way=/qn;;
+          esac
+          gh release download v0.2.0-windows -p "LocalTranscriber_0.2.0_windows_x64$o" -D old
+          # Git Bash would turn a value like /P into a path.
+          export MSYS2_ENV_CONV_EXCL=LT_WAY
+          LT_WAY="$way" LT_LOAD="${{ matrix.load }}" node scripts/windows-installer-test.mjs ${{ matrix.kind }} \
+            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_x64$o)" "$(cygpath -w "$(ls new/*_windows_x64$n)")" mixed-before
+  window:
+    name: msi over msi, window open
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v6
+        with:
+          name: release-windows-x64
+          path: new
+          run-id: 51668039777
+          github-token: ${{ github.token }}
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.2.0-windows -p "LocalTranscriber_0.2.0_windows_x64.msi" -D old
+          node scripts/windows-installer-test.mjs msi "$(cygpath -w old/LocalTranscriber_0.2.0_windows_x64.msi)" "$(cygpath -w "$(ls new/*_windows_x64.msi)")" window
