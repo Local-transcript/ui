@@ -295,6 +295,13 @@ button.cell:hover { background: var(--pink); color: var(--on-brand); }
 .cta-red .muted { color: var(--on-brand); }
 .cta-red .loader { margin-top: var(--space-md); }
 
+/* before the app can open (StartScreen) */
+.start { min-height: 100vh; display: grid; place-items: center; padding: var(--space-lg); }
+.start > div { width: min(100%, 520px); min-width: 0; }
+.start .card { box-shadow: var(--sh-lg); overflow-wrap: anywhere; }
+.start h1 { font-size: var(--fs-h1); }
+.start-line { display: flex; align-items: center; gap: var(--space-md); }
+
 /* ---------- buttons ---------- */
 .btn {
   appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-sm);
@@ -485,7 +492,7 @@ progress:not([value])::-webkit-progress-bar {
   display: flex; align-items: center; justify-content: center;
   background: var(--pink); color: var(--on-brand); border: var(--frame-line); box-shadow: var(--sh-sm);
 }
-.empty h3 { margin: 0 0 var(--space-xs); font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-h1); line-height: .95; text-transform: var(--caps); }
+.empty :is(h1, h3) { margin: 0 0 var(--space-xs); font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-h1); line-height: .95; text-transform: var(--caps); }
 .empty p { margin: 0 0 var(--space-lg); max-width: 60ch; }
 
 .banner {

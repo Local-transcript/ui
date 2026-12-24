@@ -151,10 +151,10 @@ it('builds on an old browser value when the file has none', async () => {
 });
 
 it('imports nothing of the old app while the file cannot be read', async () => {
-  expect(await importIntoCore()).toMatchObject({ error: REFUSED });
+  expect(await importIntoCore(1_000, () => undefined)).toMatchObject({ error: REFUSED });
   expect(sent.map((c) => c.method)).toEqual(['settings.get']);
   readable = true;
-  await importIntoCore();
+  await importIntoCore(1_000, () => undefined);
   expect(sent.map((c) => c.method)).toContain('migrate.importFiles');
 });
 

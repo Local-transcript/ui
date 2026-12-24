@@ -6,7 +6,7 @@
  * values on <html>. Reading is tolerant: a missing or unknown value is the
  * standard one.
  */
-import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, mix, readablePair, textOn, type Appearance } from './theme';
+import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, loadAppearance, mix, readablePair, textOn, type Appearance } from './theme';
 import { coreCall, isOldCore, tryAgain, within as inTime } from '../platform/core';
 import { ownSave } from '../platform/save-refusal';
 
@@ -421,15 +421,16 @@ function keepCopy(look: Look | null): void {
   }
 }
 
-/** Before the core answers: the look of last time if its copy is sound, else the standard one (the style sheet). */
+/** Before the core answers: the look of last time if its copy is sound, else the older setting, else the standard one (the style sheet). */
 export function applyFirstLook(): void {
-  let copy: Look | null = null;
   try {
-    copy = checkedCopy(localStorage.getItem(COPY));
+    const copy = checkedCopy(localStorage.getItem(COPY));
+    if (copy) applyLook(copy);
+    // Never had a look from the core: this webview may know the older setting.
+    else if (localStorage.getItem('appearance')) applyLook(fromAppearance(loadAppearance()), true);
   } catch {
     /* no storage */
   }
-  if (copy) applyLook(copy);
 }
 
 /** A look read at the start or after an event may not hang for ever. */

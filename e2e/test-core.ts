@@ -87,6 +87,10 @@ export class TestCore {
   private listener: CoreClient | undefined;
   /** Started when no core answers, like the desktop shell does. */
   ltcd = LTCD!;
+  /** How long a started core may take to answer; the desktop shell waits 30 s. */
+  startMs = 10_000;
+  /** Runs before a call of the page goes to the core: to delay or refuse it. */
+  before: (method: string) => Promise<void> | void = () => undefined;
   /** The core's `HOME`: it looks for Claude Code's settings files there. */
   readonly home: string;
   private constructor(readonly root: string) {
@@ -155,7 +159,7 @@ export class TestCore {
         stdio: ['ignore', 'ignore', 'inherit'],
       }).on('error', () => undefined),
     );
-    for (let i = 0; i < 100 && !this.client; i++) {
+    for (const until = Date.now() + this.startMs; Date.now() < until && !this.client; ) {
       await new Promise((r) => setTimeout(r, 100));
       this.client = await CoreClient.open(socket).catch(() => undefined);
     }
@@ -188,6 +192,14 @@ export class TestCore {
       if (again) client.events.push(...CORE_EVENTS.map((type) => ({ type })));
     }
     return this.listener.events.splice(0);
+  }
+
+  /** The next start takes so long; Infinity: that core never answers. */
+  async startsAfter(seconds: number): Promise<void> {
+    const file = join(this.root, `ltcd-${seconds}`);
+    await writeFile(file, `#!/bin/sh\n${seconds === Infinity ? 'exec sleep 300' : `sleep ${seconds}\nexec '${LTCD}'`}\n`);
+    await chmod(file, 0o755);
+    [this.ltcd, this.startMs] = [file, 30_000];
   }
 
   /** End the core; the next call starts it again on the same data. */
@@ -271,6 +283,7 @@ export async function installShell(page: Page, core: TestCore, coreLater = false
     // The level meter of the home screen would open this computer's microphone.
     if (method.startsWith('recording.monitor')) return { result: [], binary: null };
     try {
+      await core.before(method);
       const r = await core.call(method, params ?? {}, body ? Buffer.from(body, 'base64') : undefined);
       return { result: r.result, binary: r.binary ? r.binary.toString('base64') : null };
     } catch (err) {

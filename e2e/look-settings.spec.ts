@@ -184,7 +184,8 @@ for (const [name, copy, dark] of [
     const html = page.locator('html');
     await expect(page.locator('body')).toHaveCSS('background-color', dark ? 'rgb(11, 12, 14)' : 'rgb(255, 255, 255)');
     expect(await html.evaluate((el) => [el.className, el.style.length > 0])).toEqual([dark ? expect.stringContaining('no-dots') : '', dark]);
-    await expect(page.locator('#root > *')).toHaveCount(0);
+    await expect(page.locator('.topbar')).toHaveCount(0);
+    await expect(page.locator('#root')).toHaveText(''); // and no message this early
     // The core's look wins as soon as it is there, and is kept for the next start.
     answer();
     await expect(html).toHaveCSS('color-scheme', 'dark');

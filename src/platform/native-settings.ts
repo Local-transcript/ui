@@ -81,6 +81,14 @@ export function loadNativeSettings(): Promise<SettingsMap | null> {
   return loading;
 }
 
+/** The reading at the start with the core: rejects, saying why, so the app never goes on with standard values instead. */
+export async function openNativeSettings(ms: number): Promise<void> {
+  const answer = await within(ms, read());
+  if (!answer) throw new Error('Your settings could not be read.');
+  cache = answer.values;
+  trusted = answer.readable;
+}
+
 /** Settings already loaded (synchronous readers use this). */
 export function nativeSettingsSnapshot(): SettingsMap | null {
   return cache;

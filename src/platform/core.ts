@@ -85,17 +85,25 @@ export async function pollCoreEvents(): Promise<Array<{ type?: string; rev?: num
   return [...(events ?? []), ...CORE_EVENTS.map((type) => ({ type }))];
 }
 
-/** Ask the shell for the core once; starts it when needed (the shell does). */
+/** The shell has no `core_call` at all: an older build, or a test. */
+const isShellWithoutCore = (err: unknown): boolean =>
+  /^(unknown command core_call|command core_call not found)/i.test(err instanceof Error ? err.message : String(err));
+
+/**
+ * Ask the shell for the core; it starts the core when needed, and answers up to 30 s later.
+ * False: there is none here (a browser, a shell without one). Rejects when the core did not start.
+ */
 export async function detectCore(): Promise<boolean> {
   const t = internals();
   if (!t) return (coreMode = false);
   try {
     const hello = await t.invoke<{ name?: string }>('core_call', { method: 'core.hello', params: {} });
     coreMode = hello?.name === 'local-transcript-core';
-    if (coreMode) void startCoreEvents().catch((err) => (isOldCore(err) ? undefined : tryAgain(startCoreEvents)));
-  } catch {
+  } catch (err) {
+    if (!isShellWithoutCore(err)) throw err;
     coreMode = false;
   }
+  if (coreMode) void startCoreEvents().catch((err) => (isOldCore(err) ? undefined : tryAgain(startCoreEvents)));
   return coreMode;
 }
 
