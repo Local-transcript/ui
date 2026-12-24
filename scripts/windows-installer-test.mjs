@@ -286,6 +286,9 @@ async function main() {
   check('the old version stays registered', registered().length === 1 && registered()[0].version === '0.2.0');
   check('meetings and settings are still there', (await rpc('db.getAll', { store: 'meetings' })).length === 2);
 
+  note('\n### A person runs the 0.3.0 installer over the busy 0.2.0');
+  await personSeesMessage(u.status.pid);
+
   note('\n### Uninstall of 0.3.0 while its core is busy');
   await clean();
   install(NEW);
@@ -299,8 +302,6 @@ async function main() {
   check('installing again while busy is refused too', install(NEW, { busy: true }) !== 0);
   check('the busy core was still not stopped', pids().includes(s.pid));
 
-  note('\n### A person runs the installer while the core is busy');
-  await personSeesMessage(s.pid);
 
   note('\n### A recording (needs a sound device)');
   run('taskkill.exe', ['/F', '/T', '/IM', 'PING.EXE']);
