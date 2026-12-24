@@ -43,6 +43,7 @@ const ps = (script) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '
 
 // ---- installers ----
 let logs = 0;
+let rebootWanted = false; // the msi log of the last install asked for a restart
 function install(file, { busy = false } = {}) {
   const log = path.join(TMP, `msi-${++logs}.log`);
   const r = kind === 'msi'
@@ -51,6 +52,7 @@ function install(file, { busy = false } = {}) {
   note(`  installer ${path.basename(file)} ${busy ? 'while busy ' : ''}exit code ${r.status}`);
   if (kind === 'msi' && existsSync(log)) {
     const text = readFileSync(log, 'utf16le');
+    rebootWanted = /Must reboot to complete/i.test(text);
     const lines = text.split(/\r?\n/).filter((l) => /in use|reboot|restart manager|RmShutdown|LtStopCore|Local Transcribe is|return value 3|Error 1[0-9]{3}/i.test(l));
     for (const l of lines.slice(0, 25)) console.log(`    msi: ${l}`);
   }
@@ -210,6 +212,29 @@ async function freshOld() {
 }
 
 // ---- scenarios ----
+/** Nobody closes anything: the 0.2.0 window is open, with the core it started itself. */
+async function updateWithAppOpen(expected) {
+  note('\n### Update over 0.2.0 while its window is open (core idle)');
+  await clean();
+  if (install(OLD) !== 0) throw new Error('Old installer failed');
+  spawn(path.join(INSTALL, 'local-transcribe.exe'), [], { detached: true, stdio: 'ignore' }).unref();
+  let status = null;
+  for (let i = 0; i < 100 && !(status = await answers()); i++) await sleep(200);
+  check('the 0.2.0 window started its core', !!status, `pid ${status?.pid}`);
+  await sleep(5000);
+  await seed();
+  const data = await snapshot();
+  const code = install(NEW);
+  await sleep(5000);
+  check('update with the window open exits 0', code === 0, `exit ${code}`);
+  if (kind === 'msi') check('no restart is needed to finish', !rebootWanted);
+  check('the old core was stopped', !pids().includes(status.pid));
+  const now = hashes();
+  check('every program is the new one', same(now, expected), differing(now, expected));
+  if (!(await answers())) await startCore();
+  check('meetings and settings are unchanged', (await snapshot()) === data);
+}
+
 async function updateOverRunningCore(busy, expected) {
   note(`\n### Update over 0.2.0 while its core is ${busy ? 'busy (transcribing)' : 'idle'}`);
   const status = await freshOld();
@@ -276,6 +301,8 @@ async function main() {
   s = await startCore();
   check('the new core answers', !!s, `pid ${s.pid}`);
   check('meetings and settings from 0.2.0 are unchanged', (await snapshot()) === u.data);
+
+  await updateWithAppOpen(expected);
 
   u = await updateOverRunningCore(true, expected);
   check('silent update while busy fails with an error code', u.code !== 0 && u.code !== 3010, `exit ${u.code}`);
