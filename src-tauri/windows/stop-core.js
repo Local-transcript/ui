@@ -21,18 +21,56 @@ function LtStopCore() {
     return false;
   }
 
+  function wait1s() {
+    shell.Run('"' + shell.ExpandEnvironmentStrings('%SystemRoot%') + '\\System32\\ping.exe" -n 2 127.0.0.1', 0, true);
+  }
+
+  function refuse(why) {
+    var record = Session.Installer.CreateRecord(0);
+    record.StringData(0) = why;
+    Session.Message(ERROR_MESSAGE, record);
+    return IDABORT;
+  }
+
+  // `ltc stop`: 0 = stopping, 1 = refused because it is busy, null = no answer
+  // in 30 s. A service that takes the request and never answers would hang ltc,
+  // and Run cannot wait with a time limit: cmd writes the exit code to a file.
+  function stop() {
+    var fso = new ActiveXObject('Scripting.FileSystemObject');
+    var out = fso.GetSpecialFolder(2).Path + '\\' + fso.GetTempName();
+    var to = '>"' + out + '" echo ';
+    shell.Run('cmd.exe /c ""' + dir + 'ltc.exe" --no-start stop & if errorlevel 2 (' + to + '2) else if errorlevel 1 ('
+      + to + '1) else (' + to + '0)"', 0, false);
+    var code = null;
+    for (var i = 0; i < 30 && code === null; i++) {
+      wait1s();
+      if (fso.FileExists(out) && fso.GetFile(out).Size > 0) code = parseInt(fso.OpenTextFile(out).ReadLine(), 10);
+    }
+    if (code === null) {
+      var list = new Enumerator(GetObject('winmgmts:\\\\.\\root\\cimv2')
+        .ExecQuery("SELECT * FROM Win32_Process WHERE Name = 'ltc.exe'"));
+      for (; !list.atEnd(); list.moveNext()) {
+        var exe = list.item().ExecutablePath;
+        if (exe && String(exe).toLowerCase() === (dir + 'ltc.exe').toLowerCase()) list.item().Terminate();
+      }
+      wait1s();
+    }
+    try { fso.DeleteFile(out); } catch (e) {}
+    return code;
+  }
+
   if (!running()) return IDOK;
-  var code = shell.Run('"' + dir + 'ltc.exe" --no-start stop', 0, true); // 1 = refused: busy
+  var code = stop();
+  if (code === null) {
+    return refuse('Local Transcribe is not answering, so nothing was changed. Restart the computer, then run this again.');
+  }
   if (code !== 1) {
     for (var i = 0; i < 20; i++) {
       if (!running()) return IDOK;
-      shell.Run('"' + shell.ExpandEnvironmentStrings('%SystemRoot%') + '\\System32\\ping.exe" -n 2 127.0.0.1', 0, true); // ~1 s
+      wait1s();
     }
   }
-  var record = Session.Installer.CreateRecord(0);
-  record.StringData(0) = code === 1
+  return refuse(code === 1
     ? 'Local Transcribe is still recording or transcribing, so nothing was changed. Let it finish (or stop the recording), then run this again.'
-    : 'Local Transcribe is still running in the background, so nothing was changed. Close any command window that uses it, or restart the computer, then run this again.';
-  Session.Message(ERROR_MESSAGE, record);
-  return IDABORT;
+    : 'Local Transcribe is still running in the background, so nothing was changed. Close any command window that uses it, or restart the computer, then run this again.');
 }

@@ -1,8 +1,8 @@
 name: Windows installer tests
 
 # Called by release.yml with the packages that run just built: clean install,
-# update over 0.2.0 (core idle and busy), uninstall, and a PC without the Visual
-# C++ runtime.
+# update over 0.2.0 (core idle, busy, and never answering; silently and through
+# the wizard), uninstall, and a PC without the Visual C++ runtime.
 on:
   workflow_call:
 
@@ -13,7 +13,7 @@ jobs:
   install:
     name: ${{ matrix.kind }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -23,6 +23,9 @@ jobs:
           - { kind: setup, arch: arm64, runner: windows-11-arm, suffix: '-setup.exe' }
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22 # WebSocket, for asking the app's window to call its core
       - uses: actions/download-artifact@v6
         with:
           name: release-windows-${{ matrix.arch }}

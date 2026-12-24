@@ -1,7 +1,7 @@
 ; The background service (ltcd) keeps running after the window closes and keeps
 ; its file locked. Before an update or an uninstall: stop it if it is idle. While
-; it records or transcribes, change nothing and say so. Nothing is force-closed.
-; The MSI does the same in stop-core.js.
+; it records or transcribes, change nothing and say so. Nothing is force-closed
+; but the window, after asking. The MSI does the same in stop-core.js.
 ;
 ; Silent runs (/S) exit with code 10 when refused.
 
@@ -9,6 +9,10 @@
 
 !define LT_BUSY "Local Transcribe is still recording or transcribing, so nothing was changed. Let it finish (or stop the recording), then run this again."
 !define LT_STUCK "Local Transcribe is still running in the background, so nothing was changed. Close any command window that uses it, or restart the computer, then run this again."
+!define LT_SILENT "Local Transcribe is not answering, so nothing was changed. Restart the computer, then run this again."
+
+Var LtLtc      ; the ltc.exe that asks the service to stop
+Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
 
 ; ${result} = 1 when the program in ${file} is running (Windows then refuses to
 ; open it for writing with a sharing violation, error 32).
@@ -23,24 +27,48 @@
   ${EndIf}
 !macroend
 
-; Stops the service in $INSTDIR. $R0 is left empty, or holds why it could not.
+; The installed ltc.exe, or the one this setup carries when that is gone (an old
+; uninstaller removes it even while the service runs). Installer only.
+!macro LtFindLtc
+  StrCpy $LtLtc "$INSTDIR\ltc.exe"
+  ${IfNot} ${FileExists} "$LtLtc"
+    InitPluginsDir
+    !searchreplace LT_NEW_LTC "${MAINBINARYSRCPATH}" "${MAINBINARYNAME}.exe" "ltc.exe"
+    File "/oname=$PLUGINSDIR\ltc.exe" "${LT_NEW_LTC}"
+    !undef LT_NEW_LTC
+    StrCpy $LtLtc "$PLUGINSDIR\ltc.exe"
+  ${EndIf}
+!macroend
+
+; Stops the service in $INSTDIR with $LtLtc. $R0 is left empty, or holds why it
+; could not.
 !macro LtStopCore
   Push $0
   Push $1
   Push $R1
   Push $R2
   StrCpy $R0 ""
-  !insertmacro LtInUse "$INSTDIR\ltcd.exe" $R1
-  ${If} $R1 = 1
-    nsExec::ExecToStack '"$INSTDIR\ltc.exe" --no-start stop'
-    Pop $R2 ; 0 = stopping, 1 = refused because it is busy
-    Pop $1
-  ${Else}
-    StrCpy $R2 0
-  ${EndIf}
-  ; Up to 20 s for the service to save and exit, and for ltc.exe to be free.
+  StrCpy $R2 0
   StrCpy $R1 0
-  ${If} $R2 <> 1
+  ; Set by a setup that holds ltcd.exe and runs this uninstaller: the service is
+  ; stopped and cannot start.
+  ReadEnvStr $0 "LT_SETUP_HOLDS_CORE"
+  ${If} $0 == ""
+    !insertmacro LtInUse "$INSTDIR\ltcd.exe" $R1
+  ${EndIf}
+  ${If} $R1 = 1
+    ; 30 s: a service that takes the request and never answers would hang ltc.
+    nsExec::ExecToStack /TIMEOUT=30000 '"$LtLtc" --no-start stop'
+    Pop $R2 ; 0 = stopping, 1 = refused because it is busy, or "timeout"
+    Pop $1
+  ${EndIf}
+  ${If} $R2 == "timeout"
+    StrCpy $R0 "${LT_SILENT}"
+  ${ElseIf} $R2 = 1
+    StrCpy $R0 "${LT_BUSY}"
+  ${ElseIf} $R1 = 1
+    ; Up to 20 s for the service to save and exit, and for ltc.exe to be free.
+    StrCpy $R2 0
     ${Do}
       !insertmacro LtInUse "$INSTDIR\ltcd.exe" $R1
       ${If} $R1 = 0
@@ -51,8 +79,6 @@
       IntOp $R2 $R2 + 1
     ${LoopUntil} $R2 > 100
     ${IfThen} $R1 = 1 ${|} StrCpy $R0 "${LT_STUCK}" ${|}
-  ${Else}
-    StrCpy $R0 "${LT_BUSY}"
   ${EndIf}
   Pop $R2
   Pop $R1
@@ -60,33 +86,81 @@
   Pop $0
 !macroend
 
+; Opens ltcd.exe so that others may delete it but not run it, until
+; LtReleaseCore or until setup ends. $R0 says why when that is not possible.
+!macro LtHoldCore
+  ${If} ${FileExists} "$INSTDIR\ltcd.exe"
+    System::Call 'kernel32::CreateFile(t "$INSTDIR\ltcd.exe", i 0xC0000000, i 4, p 0, i 3, i 0, p 0) p .s'
+    Pop $LtHeldCore
+    ${If} $LtHeldCore = -1
+      StrCpy $LtHeldCore ""
+      StrCpy $R0 "${LT_STUCK}"
+    ${Else}
+      System::Call 'kernel32::SetEnvironmentVariable(t "LT_SETUP_HOLDS_CORE", t "1")'
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro LtReleaseCore
+  ${If} $LtHeldCore != ""
+    System::Call 'kernel32::CloseHandle(p $LtHeldCore)'
+    StrCpy $LtHeldCore ""
+    System::Call 'kernel32::SetEnvironmentVariable(t "LT_SETUP_HOLDS_CORE", p 0)'
+  ${EndIf}
+!macroend
+
+!macro LtSayAndStop
+  ${If} ${Silent}
+    !insertmacro WriteErrorToConsole "$R0$\n"
+  ${Else}
+    MessageBox MB_ICONSTOP "$R0"
+  ${EndIf}
+  SetErrorLevel 10
+!macroend
+
 ; Inside an install or uninstall section.
 !macro LtStopCoreOrAbort
   !insertmacro LtStopCore
   ${If} $R0 != ""
-    ${If} ${Silent}
-      !insertmacro WriteErrorToConsole "$R0$\n"
-    ${Else}
-      MessageBox MB_ICONSTOP "$R0"
-    ${EndIf}
-    SetErrorLevel 10
+    !insertmacro LtSayAndStop
     Abort "$R0"
   ${EndIf}
 !macroend
 
-; The wizard can run the old version's uninstaller before the install section, so
-; an interactive run is checked before its first page too.
+; The wizard can run the old version's uninstaller before the install section,
+; and 0.2.0's knows nothing about the service: it would delete the app around a
+; running ltcd.exe. So before the first page of an interactive run: stop the
+; service, close the window (which would start it again) after asking, stop it
+; once more, and hold ltcd.exe so that nothing starts it while the wizard is open.
+;
+; The function sits in NSIS_HOOK_PREFINISHPAGE because the template inserts that
+; hook outside any section, after the macros it needs are defined.
 !define MUI_CUSTOMFUNCTION_GUIINIT LtGuiInit
-Function LtGuiInit
-  !insertmacro LtStopCore
-  ${If} $R0 != ""
-    MessageBox MB_ICONSTOP "$R0"
-    SetErrorLevel 10
-    Quit
-  ${EndIf}
-FunctionEnd
+!macro NSIS_HOOK_PREFINISHPAGE
+  Function LtStopBeforeWizard
+    !insertmacro LtStopCore
+    ${If} $R0 != ""
+      !insertmacro LtSayAndStop
+      Quit
+    ${EndIf}
+  FunctionEnd
+
+  Function LtGuiInit
+    !insertmacro LtFindLtc
+    Call LtStopBeforeWizard
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+    Call LtStopBeforeWizard
+    !insertmacro LtHoldCore
+    ${If} $R0 != ""
+      !insertmacro LtSayAndStop
+      Quit
+    ${EndIf}
+  FunctionEnd
+!macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  !insertmacro LtReleaseCore
+  !insertmacro LtFindLtc
   !insertmacro LtStopCoreOrAbort
   ; An open window starts the service again: close it (as the installer does
   ; next anyway), then stop the service once more.
@@ -95,6 +169,7 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  StrCpy $LtLtc "$INSTDIR\ltc.exe"
   !insertmacro LtStopCoreOrAbort
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !insertmacro LtStopCoreOrAbort
