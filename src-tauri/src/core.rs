@@ -45,7 +45,7 @@ impl Connection {
         tokio::select! {
             biased;
             answer = self.client.call_raw(method, params, binary) => answer.map_err(|e| e.message),
-            Ok(_) = ended.wait_for(|ended| *ended) => Err("The core closed the connection.".into()),
+            Ok(_) = ended.wait_for(|ended| *ended) => Err(MAYBE_SENT.into()),
         }
     }
 }
@@ -301,15 +301,42 @@ async fn replace_if_incompatible(client: Client, launch: &Launch) -> Result<Clie
     wait_for_core().await
 }
 
-/// Whether a call that failed with `error` may be made again on a new
-/// connection. "The core closed the connection." can also mean that the core
-/// already did it: a message or a transcript must not go out twice, so those
-/// are repeated only when the call was never handed over.
-fn may_repeat(method: &str, error: &str) -> bool {
-    match method {
-        "agent.send" | "summary.run" | "summary.text" => error == "The connection to the core is closed.",
-        _ => error.contains("connection"),
-    }
+/// The two ways a call is lost with its connection (`ltc-protocol`'s literal
+/// texts). Any other error is the core's answer, also one that says
+/// "connection" about a mail or calendar server.
+const NEVER_SENT: &str = "The connection to the core is closed.";
+const MAYBE_SENT: &str = "The core closed the connection.";
+const NOT_KNOWN: &str = "The connection to the background part of the app was lost, so it is not known whether this was done. Check before you try again.";
+
+/// The methods that end the same when the core does them twice: reading, and
+/// writing a given value under a given name. A method not listed here, also a
+/// new one, is repeated only when the core never got it.
+const REPEATABLE: &[&str] = &[
+    "core.hello", "core.status", "core.shutdown",
+    "settings.get", "settings.set",
+    "db.get", "db.getAll", "db.getByIndex", "db.put", "db.patch", "db.delete", "db.deleteMeeting",
+    "db.commitTranscript", "db.setSegmentSpeakers",
+    "recordings.list", "recordings.read", "recordings.readMeta", "recordings.writeChunk", "recordings.writeMeta",
+    "recordings.delete",
+    "recording.devices", "recording.status", "recording.monitorPoll",
+    "audio.decode", "audio.soundLogPeek", "power.keepAwake", "storage.usage",
+    "mirror.dir", "mirror.fileSize",
+    "models.status", "models.list", "models.progress", "diarize.status", "diarize.progress", "live.status",
+    "calendar.list", "calendar.thunderbird",
+    "gitlab.test", "gitlab.projects", "gitlab.groups", "gitlab.people", "gitlab.members", "gitlab.labels",
+    "gitlab.issueStates",
+    "agent.status", "agent.chats", "agent.chat", "look.get", "look.list", "summary.agents",
+];
+
+fn repeatable(method: &str, params: &Value) -> bool {
+    // A file written whole can be written again; an appended piece would be twice.
+    REPEATABLE.contains(&method) || (method == "mirror.writeFile" && params["append"] != true)
+}
+
+/// The error the app gets for a lost call that is not made again.
+fn told(method: &str, repeatable: bool, error: String) -> String {
+    // The app knows the protocol's sentence for the agent and says its own.
+    if error == MAYBE_SENT && !repeatable && !method.starts_with("agent.") { NOT_KNOWN.into() } else { error }
 }
 
 /// The core events the app follows. The page and the browser tests read the same file.
@@ -373,17 +400,18 @@ impl CoreState {
     }
 
     /// One call; a broken connection (core restarted) is reopened once, and
-    /// the call repeated when that is safe (`may_repeat`).
+    /// the call repeated when the core never got it or repeating it is safe.
     pub async fn call(&self, method: &str, params: Value, binary: Option<Vec<u8>>) -> Result<(Value, Option<Vec<u8>>), String> {
         let client = self.client().await?;
+        let repeatable = repeatable(method, &params);
         match client.call(method, params.clone(), binary.clone()).await {
-            Err(e) if e.contains("connection") => {
+            Err(e) if e == NEVER_SENT || e == MAYBE_SENT => {
                 *self.client.lock().await = None;
-                if !may_repeat(method, &e) {
-                    return Err(e);
+                if e == MAYBE_SENT && !repeatable {
+                    return Err(told(method, repeatable, e));
                 }
                 let client = self.client().await?;
-                client.call(method, params, binary).await
+                client.call(method, params, binary).await.map_err(|e| told(method, repeatable, e))
             }
             other => other,
         }
@@ -508,18 +536,76 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    #[test]
-    fn a_message_or_summary_the_core_may_have_received_is_not_repeated() {
-        let (unsent, unclear) = ("The connection to the core is closed.", "The core closed the connection.");
-        for method in ["agent.send", "summary.run", "summary.text"] {
-            assert!(super::may_repeat(method, unsent), "{method}");
-            assert!(!super::may_repeat(method, unclear), "{method}");
-            assert!(!super::may_repeat(method, "The provider refused the connection."), "{method}");
+    /// A stand-in core: it answers `core.hello`, and for every other method
+    /// notes it and closes the connection without an answer (or, for
+    /// `calendar.test`, answers with a server's "connection" error).
+    #[cfg(unix)]
+    async fn losing_core(listener: tokio::net::UnixListener, seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use ltc_protocol::{Frame, RpcError, read_frame, write_frame};
+        while let Ok((stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut read = tokio::io::BufReader::new(read);
+                while let Ok(Some(frame)) = read_frame(&mut read).await {
+                    let id = frame.header["id"].clone();
+                    let method = frame.header["method"].as_str().unwrap().to_string();
+                    let answer = match method.as_str() {
+                        "events.subscribe" => Frame::result(id, serde_json::Value::Null),
+                        "core.hello" => Frame::result(id, serde_json::json!({ "protocol": ltc_protocol::PROTOCOL_VERSION })),
+                        "calendar.test" => {
+                            seen.lock().unwrap().push(method);
+                            Frame::error(id, &RpcError::failed("The server closed the connection early."))
+                        }
+                        _ => {
+                            seen.lock().unwrap().push(method);
+                            return;
+                        }
+                    };
+                    write_frame(&mut write, &answer).await.unwrap();
+                }
+            });
         }
-        for method in ["agent.chat", "agent.status", "core.shutdown", "db.put"] {
-            assert!(super::may_repeat(method, unsent) && super::may_repeat(method, unclear), "{method}");
-            assert!(!super::may_repeat(method, "Not found"), "{method}");
+    }
+
+    /// Calendar mail, a new event and a recording start never happen twice; a
+    /// method is made again only when it ends the same either way.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_lost_call_is_made_again_only_when_that_cannot_do_it_twice() {
+        let dir = std::env::temp_dir().join(format!("lt-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("core.sock");
+        let _ = std::fs::remove_file(&socket);
+        // No other test that runs by default reads this variable.
+        std::env::set_var("LTC_SOCKET", &socket);
+        let seen = std::sync::Arc::default();
+        tokio::spawn(losing_core(tokio::net::UnixListener::bind(&socket).unwrap(), std::sync::Arc::clone(&seen)));
+        let call = async |method: &str, params: serde_json::Value| {
+            seen.lock().unwrap().clear();
+            // Its own connection, never one the last call left behind.
+            let state = super::CoreState::default();
+            let error = state.call(method, params, None).await.unwrap_err();
+            (seen.lock().unwrap().len(), error)
+        };
+        let none = serde_json::Value::Null;
+        let piece = serde_json::json!({ "append": true });
+
+        for method in [
+            "calendar.send", "calendar.createEvent", "recording.start", "recording.stop", "recording.liveTake",
+            "gitlab.upload", "gitlab.issues", "db.putIfUnchanged", "look.undo", "summary.run", "a.newMethod",
+        ] {
+            assert_eq!(call(method, none.clone()).await, (1, super::NOT_KNOWN.to_string()), "{method}");
         }
+        assert_eq!(call("mirror.writeFile", piece).await, (1, super::NOT_KNOWN.to_string()));
+        // The app looks for this sentence.
+        assert_eq!(call("agent.send", none.clone()).await, (1, super::MAYBE_SENT.to_string()));
+        for method in ["agent.chat", "db.put", "settings.set", "recording.status", "core.shutdown", "mirror.writeFile"] {
+            assert_eq!(call(method, none.clone()).await, (2, super::MAYBE_SENT.to_string()), "{method}");
+        }
+        // The core answered: its error is not a lost connection.
+        assert_eq!(call("calendar.test", none).await, (1, "The server closed the connection early.".to_string()));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]
