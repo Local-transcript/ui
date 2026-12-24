@@ -384,6 +384,17 @@ async function windowCall(method, params = {}) {
   } finally { socket.close(); }
 }
 
+/**
+ * As a person who clicks a second time: after its core was stopped, the 0.2.0
+ * window never gets an answer to its first call, and the next one starts it again.
+ */
+async function windowCallTwice(method, params) {
+  const first = await windowCall(method, params);
+  if (first.err !== 'no answer in 30 s') return first;
+  note(`    ${method}: ${first.err}, asking again`);
+  return windowCall(method, params);
+}
+
 /** 0.2.0 installed, its window open and connected to the core it started. */
 async function oldWithWindow() {
   await clean();
@@ -427,7 +438,7 @@ async function setupWizard(expected) {
     const start = await oldWithWindow();
     const w = wizard();
     check('the wizard reaches its first page', !!(await w.until(FIRST_PAGE)));
-    note(`    window asked for core.status: ${JSON.stringify(await windowCall('core.status')).slice(0, 120)}; ltcd running: ${pids().length}`);
+    note(`    window asked for core.status: ${JSON.stringify(await windowCallTwice('core.status')).slice(0, 120)}; ltcd running: ${pids().length}`);
     await w.finish();
     await outcome(w, start, expected, 'new');
   });
@@ -457,7 +468,7 @@ async function setupWizard(expected) {
     const asked = await w.until(/is running|OK to kill/i, '');
     check('setup asks before it closes the window', !!asked);
     if (!asked) return;
-    const call = await windowCall('transcription.start', { meetingId: 'ci-busy' });
+    const call = await windowCallTwice('transcription.start', { meetingId: 'ci-busy' });
     await sleep(2000);
     note(`    transcription asked for in the window: ${JSON.stringify(call).slice(0, 200)}`);
     await w.finish('OK');
@@ -549,6 +560,8 @@ async function neverAnswers(expected) {
     const start = { old: hashes() };
     freeze(status.pid);
     const w = wizard(['/P']);
+    // The page stays without buttons for the whole time limit: wait for the message.
+    await w.until(/not answering/i, 'OK,Next,Install', 40);
     await w.finish('OK,Next,Install,Finish');
     check('a plain message says it is not answering', !!w.said(/not answering/i));
     thaw(status.pid);
