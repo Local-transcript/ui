@@ -106,8 +106,9 @@ below is written against the *roles* (`pink`, `hot`, …), not the hexes.
 - **Footer**: black band, `[x]` in pink, the privacy line.
 - Rhythm: page head → content 32 px; windows 24 px apart; window body
   16 × 18 px; label → control 8 px; control → hint 6 px; group → group 18 px.
-- Phone width: the nav window scrolls sideways, page heads stack, meeting
-  rows drop their tags under the title, no horizontal page scroll.
+- Phone width: from 820 px down the nav window takes two rows (three at
+  320 px), with nothing cut off or scrolling; page heads stack, meeting rows
+  drop their tags under the title, no horizontal page scroll.
 
 ## Elevation & Depth
 

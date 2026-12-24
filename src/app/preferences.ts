@@ -3,8 +3,8 @@
  * recording, Storage, App). Small synchronous values in the settings file
  * (desktop) / localStorage (browser) via `getPref`/`setPref`.
  */
-import { useSyncExternalStore } from 'react';
-import { getPref, setPref } from '../platform/prefs';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { getPref, setPref, watchSaved } from '../platform/prefs';
 import type { ExportFormat, RecordingMode, WrapStepId } from '../domain/meeting';
 
 function readJson<T>(key: string, fallback: T): T {
@@ -33,10 +33,22 @@ let version = 0;
 export function prefsVersion(): number {
   return version;
 }
-function write(key: string, value: string): void {
-  setPref(key, value);
+function changed(): void {
   version += 1;
   listeners.forEach((l) => l());
+}
+watchSaved(changed);
+function write(key: string, value: string): void {
+  setPref(key, value);
+  changed();
+}
+
+/** `useState` for a saved choice: read again when a save was accepted or refused. */
+export function useSaved<T>(read: () => T): [T, (value: T) => void] {
+  const [value, setValue] = useState(read);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => watchSaved(() => setValue(read())), []);
+  return [value, setValue];
 }
 
 // ---- Recording & devices -------------------------------------------------
@@ -168,11 +180,13 @@ export function setRemindToRecord(v: boolean): void {
 
 // ---- Setup -----------------------------------------------------------------
 
+let doneNow = false;
 /** First-run setup finished or skipped. */
 export function setupDone(): boolean {
-  return readBool('setup-done', false);
+  return doneNow || readBool('setup-done', false);
 }
 export function setSetupDone(v: boolean): void {
+  doneNow = v; // when it cannot be saved, setup still ends now and comes back at the next start
   write('setup-done', String(v));
 }
 /** Languages picked in setup (drives the model recommendation). */

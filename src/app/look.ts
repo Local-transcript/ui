@@ -8,6 +8,7 @@
  */
 import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, mix, readablePair, textOn, type Appearance } from './theme';
 import { coreCall, isOldCore, tryAgain, within as inTime } from '../platform/core';
+import { ownSave } from '../platform/save-refusal';
 
 export const STANDARD_COLOURS = {
   page: '#ffffff', // behind everything
@@ -102,8 +103,9 @@ export async function drawAnswer(ask: () => Promise<LookState> = lookApi.get): P
 export async function restoreStandardLook(): Promise<void> {
   try {
     await drawAnswer(() => lookApi.use('standard'));
-  } catch {
+  } catch (err) {
     // Drawn all the same; a core without looks must not seem to have one.
+    if (active) void ownSave(Promise.reject(err)); // the next start brings the other look back
     applyLook(STANDARD_LOOK, active === null);
   }
 }

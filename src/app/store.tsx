@@ -35,6 +35,7 @@ import { deleteRecording, estimateStorage, isStorageLow, listChunkNames, listTra
 import { trackSpeakerLabel } from '../domain/meeting';
 import { invokeDesktop, isDesktopApp } from '../platform/desktop';
 import { getPref, setPref } from '../platform/prefs';
+import { ownSave } from '../platform/save-refusal';
 import { UPDATES_ENABLED,
   checkForUpdate,
   getAutoCheck,
@@ -102,7 +103,7 @@ import { namedSegments } from '../domain/speakers';
 import { keepAwake } from '../platform/system';
 import { logNetwork } from '../platform/network-log';
 import { coreCall, isCoreApp } from '../platform/core';
-import { recordingPrefs, wrapPrefs, keepAudio, calendarPrefs } from './preferences';
+import { recordingPrefs, wrapPrefs, keepAudio, calendarPrefs, useSaved } from './preferences';
 import { StopTrace, formatStopTrace, nextPaint } from '../domain/stop-trace';
 
 /**
@@ -475,7 +476,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const languageChosenRef = useRef(false);
   const [nativeStatus, setNativeStatusState] = useState<NativeAsrStatus | null>(null);
   // Desktop-only: mirror finished meetings to a user-visible folder.
-  const [saveToDisk, setSaveToDiskState] = useState<boolean>(
+  const [saveToDisk, setSaveToDiskState] = useSaved(
     () => getPref('desktop-save-to-disk') !== 'false',
   );
   const [storageDir, setStorageDir] = useState<string | null>(null);
@@ -487,8 +488,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const [databaseError, setDatabaseError] = useState<string | null>(null);
   const [systemAudio, setSystemAudio] = useState<SystemAudioStatus | null>(null);
   const [modelDownload, setModelDownload] = useState<{ name: string; received: number; total: number } | null>(null);
-  const [liveEnabled, setLiveEnabledState] = useState<boolean>(() => getLiveEnabled());
-  const [liveModel, setLiveModelState] = useState<string>(() => getLiveModel());
+  const [liveEnabled, setLiveEnabledState] = useSaved(getLiveEnabled);
+  const [liveModel, setLiveModelState] = useSaved(getLiveModel);
   const [liveDownload, setLiveDownload] = useState<{ name: string; received: number; total: number } | null>(null);
   const [live, setLive] = useState<LiveSnapshot | null>(null);
   /** Live transcription of the recording in progress. */
@@ -1681,7 +1682,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     async (id: string) => {
       languageChosenRef.current = true;
       setLanguageState(id);
-      await setTranscriptionLanguage(id);
+      await ownSave(setTranscriptionLanguage(id));
       setLanguageState(await getTranscriptionLanguage());
     },
     [],

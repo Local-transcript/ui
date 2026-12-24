@@ -20,6 +20,7 @@ import { ChatPanel } from './components/ChatPanel.tsx';
 import { drawAnswer, isUnread, LOOK_CHANGED, readLookAgain, restoreStandardLook } from './look';
 import { loadAppearance } from './theme';
 import { pollCoreEvents } from '../platform/core';
+import { dismissSaveRefusal, saveRefusal, watchSaveRefusal } from '../platform/save-refusal';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
 export function Keys({ binding }: { binding: string }): React.JSX.Element {
@@ -338,8 +339,28 @@ function chatCoversScreen(): boolean {
   return window.matchMedia('(max-width: 980px)').matches;
 }
 
+/** A change that was not saved, on every screen (also during setup). */
+function SaveRefusal(): React.JSX.Element | null {
+  const text = useSyncExternalStore(watchSaveRefusal, saveRefusal);
+  const beside = useSyncExternalStore(agentChat.subscribe, () => agentChat.get().open);
+  if (!text) return null;
+  return (
+    <div className={`error-toast${beside ? ' beside-chat' : ''}`} role="alert">
+      <span>{text}</span>
+      <button type="button" className="btn btn-sm" onClick={dismissSaveRefusal}>
+        Dismiss
+      </button>
+    </div>
+  );
+}
+
 export function App(): React.JSX.Element {
-  return <Shell />;
+  return (
+    <>
+      <Shell />
+      <SaveRefusal />
+    </>
+  );
 }
 
 /** Shared by screens that need to wait for a click before a long action. */

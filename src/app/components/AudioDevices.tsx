@@ -13,6 +13,7 @@ import {
   type SavedDevice,
 } from '../../audio/devices';
 import { systemAudioOutputs, type SystemAudioOutput } from '../../audio/system-audio';
+import { useSaved } from '../preferences';
 import { primeMicrophonePermission } from '../../audio/permissions';
 
 const EMPTY: DeviceList = { options: [], labelsHidden: false };
@@ -36,9 +37,9 @@ export function AudioDevicePickers({ microphone, systemOutput, playback, onPlayb
   const [inputs, setInputs] = useState<DeviceList>(EMPTY);
   const [outputs, setOutputs] = useState<DeviceList>(EMPTY);
   const [sinks, setSinks] = useState<SystemAudioOutput[]>([]);
-  const [mic, setMic] = useState<SavedDevice | null>(getMicrophoneDevice);
-  const [sink, setSink] = useState(getSystemOutput);
-  const [speaker, setSpeaker] = useState<SavedDevice | null>(getPlaybackDevice);
+  const [mic, setMic] = useSaved<SavedDevice | null>(getMicrophoneDevice);
+  const [sink, setSink] = useSaved(getSystemOutput);
+  const [speaker, setSpeaker] = useSaved<SavedDevice | null>(getPlaybackDevice);
   const [granting, setGranting] = useState(false);
   const showPlayback = playback === true && canChoosePlaybackOutput();
 

@@ -3,7 +3,7 @@
  * A binding is "Ctrl+N", "P", "Space", "ArrowLeft"…; "Ctrl" also matches
  * Cmd on macOS.
  */
-import { getPref, setPref } from '../platform/prefs';
+import { getPref, setPref, watchSaved } from '../platform/prefs';
 
 export type ShortcutId = 'record' | 'pause' | 'moment' | 'play' | 'back' | 'forward' | 'search';
 
@@ -32,6 +32,7 @@ export const RESTORE_LOOK = 'Ctrl+Shift+L';
 
 const PREF = 'shortcuts';
 const listeners = new Set<() => void>();
+watchSaved(() => listeners.forEach((l) => l()));
 
 export function shortcuts(): Record<ShortcutId, string> {
   try {

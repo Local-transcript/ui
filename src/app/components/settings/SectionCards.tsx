@@ -15,6 +15,7 @@ import {
   setRecordingPrefs,
   setWrapPrefs,
   usePrefsVersion,
+  useSaved,
   wrapPrefs,
   type KeepAudio,
 } from '../../preferences';
@@ -605,7 +606,7 @@ export function StorageCards(): React.JSX.Element {
         )}
         {log.length > 0 && (
           <div className="btn-row">
-            <button type="button" className="btn btn-sm" onClick={() => (clearNetworkLog(), setMessage('Network log cleared.'))}>
+            <button type="button" className="btn btn-sm" onClick={() => void clearNetworkLog().then((ok) => ok && setMessage('Network log cleared.'))}>
               Clear the log
             </button>
           </div>
@@ -666,7 +667,7 @@ export function StorageCards(): React.JSX.Element {
 export function AppCards(): React.JSX.Element {
   const { go, nativeStatus, recordingState } = useApp();
   const keys = useShortcuts();
-  const [testReleases, setTest] = useState(getTestReleases);
+  const [testReleases, setTest] = useSaved(getTestReleases);
   const [message, setMessage] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[] | null>(null);
   const [binding, setBinding] = useState<ShortcutId | null>(null);

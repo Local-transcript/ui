@@ -14,6 +14,7 @@ import type { CatalogModel } from '../../asr/model-tiers';
 import type { NativeSegment } from '../../asr/native-types';
 import { invokeDesktop, isDesktopApp } from '../../platform/desktop';
 import { setPref } from '../../platform/prefs';
+import { ownSave } from '../../platform/save-refusal';
 import { formatBytes, openPrivacySettings, pickFolder, setStorageDir, systemInfo, type SystemInfo } from '../../platform/system';
 import { autoTranscribeEnabled, setAutoTranscribeEnabled } from '../auto-transcribe';
 import {
@@ -27,6 +28,7 @@ import {
   setRecordingPrefs,
   setSetupDone,
   setWrapPrefs,
+  useSaved,
   wrapPrefs,
   type KeepAudio,
 } from '../preferences';
@@ -57,7 +59,7 @@ function finish(go: ReturnType<typeof useApp>['go']): void {
 export function FirstRun(): React.JSX.Element {
   const { go, modelCatalog, downloadModel, modelDownload, storageDir } = useApp();
   const [mic, setMic] = useState<DeviceOption[]>([]);
-  const [micId, setMicId] = useState(getMicrophoneDevice()?.label ?? '');
+  const [micId, setMicId] = useSaved(() => getMicrophoneDevice()?.label ?? '');
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [pick, setPick] = useState<string | null>(null);
   const [folder, setFolder] = useState<string | null>(storageDir);
@@ -275,7 +277,7 @@ function Welcome({ next }: { next: () => void }): React.JSX.Element {
 function MicStep({ back, next, blocked }: { back: () => void; next: () => void; blocked: () => void }): React.JSX.Element {
   const { nativeRecording } = useApp();
   const [devices, setDevices] = useState<string[]>([]);
-  const [chosen, setChosen] = useState(getMicrophoneDevice()?.label ?? '');
+  const [chosen, setChosen] = useSaved(() => getMicrophoneDevice()?.label ?? '');
   const [permission, setPermission] = useState<string>('prompt');
   useEffect(() => {
     void (async () => {
@@ -641,7 +643,7 @@ function ModelStep({ back, next }: { back: () => void; next: () => void }): Reac
             setMeetingLanguages(langs);
             void setLanguage(langs.length === 1 ? langs[0]! : 'auto');
             if (chosen) {
-              if (chosen.model.installed) void selectModel(chosen.model.id);
+              if (chosen.model.installed) void ownSave(selectModel(chosen.model.id));
               else void downloadModel(chosen.model.id).catch(() => undefined);
             }
             next();

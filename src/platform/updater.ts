@@ -6,7 +6,7 @@
  * Checking contacts GitHub only; nothing installs without a click.
  */
 import { invokeDesktop } from './desktop';
-import { getPref, setPref } from './prefs';
+import { getPref, setPref, setPrefQuietly } from './prefs';
 import type { RecordingState } from '../domain/meeting';
 
 export interface UpdateInfo {
@@ -83,7 +83,7 @@ export function getLastCheck(): number {
 }
 
 export function setLastCheck(at: number): void {
-  setPref(LAST_CHECK_KEY, String(at));
+  setPrefQuietly(LAST_CHECK_KEY, String(at));
 }
 
 /** Why installing now would be unsafe (it restarts the app), or null. */

@@ -50,7 +50,7 @@ export const setPlaybackDevice = (d: SavedDevice | null): void => writeDevice(PL
 
 /** Sound-server sink name; '' = default output. */
 export const getSystemOutput = (): string => getPref(SYSTEM_OUTPUT_PREF) ?? '';
-export const setSystemOutput = (sink: string): void => setPref(SYSTEM_OUTPUT_PREF, sink);
+export const setSystemOutput = (sink: string): void => void setPref(SYSTEM_OUTPUT_PREF, sink);
 
 /** Browser-level "default"/"communications" aliases duplicate a real device. */
 function isAlias(d: MediaDeviceInfo): boolean {

@@ -5,7 +5,7 @@
  */
 import { isCoreApp, within } from './core';
 import { reloadNativeSetting, setNativeSetting } from './native-settings';
-import { getPref, setPref } from './prefs';
+import { getPref, setPref, setPrefQuietly } from './prefs';
 
 export interface NetworkEntry {
   at: number;
@@ -50,7 +50,7 @@ const ADD_MS = 5_000; // a lost call must not hold up the next entries
 export function logNetwork(urlOrHost: string, why: string, sent: string, now = Date.now()): void {
   const entry: NetworkEntry = { at: now, host: hostOf(urlOrHost), why, sent };
   const list = (): string => JSON.stringify([entry, ...networkLog(now)].slice(0, MAX));
-  if (!isCoreApp()) return setPref(PREF, list());
+  if (!isCoreApp()) return setPrefQuietly(PREF, list());
   // Start from the core's list, not from an old copy.
   adding = adding
     .then(() => within(ADD_MS, refreshNetworkLog()).catch(() => undefined))
@@ -58,6 +58,7 @@ export function logNetwork(urlOrHost: string, why: string, sent: string, now = D
     .catch(() => undefined);
 }
 
-export function clearNetworkLog(): void {
-  setPref(PREF, '[]');
+/** False when it was refused. */
+export function clearNetworkLog(): Promise<boolean> {
+  return setPref(PREF, '[]');
 }
