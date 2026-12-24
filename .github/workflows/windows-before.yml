@@ -30,6 +30,17 @@ jobs:
         run: |
           gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_x64${{ matrix.suffix }}' -D old
           gh run download 51604743148 -n release-windows-x64 -D new
+      - name: What the drafted programs need
+        shell: bash
+        run: |
+          pkg=$(cygpath -w new/LocalTranscriber_0.3.0_windows_x64${{ matrix.suffix }})
+          if [ "${{ matrix.kind }}" = msi ]; then
+            MSYS_NO_PATHCONV=1 msiexec.exe /a "$pkg" /qn TARGETDIR="$(cygpath -w "$RUNNER_TEMP/draft")"
+            rm -f "$RUNNER_TEMP"/draft/*.msi
+          else
+            '/c/Program Files/7-Zip/7z.exe' x -y -o"$(cygpath -w "$RUNNER_TEMP/draft")" "$pkg" > /dev/null
+          fi
+          node scripts/check-windows-deps.mjs "$(cygpath -w "$RUNNER_TEMP/draft")" || echo "(recorded: the draft has this fault)"
       - name: Update while the old core runs
         shell: bash
         run: |

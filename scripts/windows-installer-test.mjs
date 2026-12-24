@@ -169,6 +169,10 @@ function wav() {
   return b.toString('base64');
 }
 async function seed() {
+  // A transcription only starts with a model file present; the fake engine never reads it.
+  const models = path.join(env.LOCALAPPDATA, 'Local Transcribe', 'models');
+  mkdirSync(models, { recursive: true });
+  writeFileSync(path.join(models, 'ggml-base.en.bin'), 'not a real model');
   const now = Date.now();
   for (const id of ['ci-kept', 'ci-busy']) {
     await rpc('db.put', { store: 'meetings', value: { id, title: `Spotkanie ${id} żółć`, createdAt: now, startedAt: now, endedAt: now + 1500, durationMs: 1500, transcriptionStatus: 'not_started' } });
@@ -210,6 +214,7 @@ async function updateOverRunningCore(busy, expected) {
   if (busy) await makeBusy();
   const old = hashes();
   const data = await snapshot();
+  note(`  old core: pid ${status.pid}`);
   const code = install(NEW, { busy });
   await sleep(2000);
   const alive = pids().includes(status.pid);
@@ -230,7 +235,9 @@ async function main() {
     for (const busy of [false, true]) {
       await updateOverRunningCore(busy, expected);
       const s = await answers();
+      const u = ps("Get-CimInstance Win32_Process -Filter \"Name='ltcd.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.ExecutablePath)\" }");
       note(`  core answering afterwards: ${s ? `pid ${s.pid}, busy ${s.busy}` : 'no'}`);
+      note(`  ltcd processes afterwards: ${u.replace(/\r?\n/g, '; ') || 'none'}`);
     }
     await clean();
     return;
@@ -308,6 +315,52 @@ async function main() {
     await rpc('recording.stop');
   } catch (e) {
     note(`NOT RUN: recording on this machine (${e.message})`);
+  }
+  await clean();
+
+  await withoutVcRuntime();
+}
+
+/** A PC without the Visual C++ runtime: hide the runner's copy and start every shipped program. */
+async function withoutVcRuntime() {
+  note('\n### Without the Visual C++ runtime');
+  check('install exits 0', install(NEW) === 0);
+  const old = path.join(TMP, 'old-packed');
+  if (kind === 'msi') run('msiexec.exe', ['/a', OLD, '/qn', `TARGETDIR=${old}`]);
+  else run('C:\\Program Files\\7-Zip\\7z.exe', ['x', '-y', `-o${old}`, OLD]);
+  const oldCore = files(old).find((p) => path.basename(p).toLowerCase() === 'ltcd.exe');
+  const system32 = path.join(env.SystemRoot, 'System32');
+  const names = readdirSync(system32).filter((n) => /^(vcruntime140|msvcp140|concrt140|vccorlib140|vcomp140).*\.dll$/i.test(n));
+  const hidden = [];
+  try {
+    for (const n of names) {
+      const file = path.join(system32, n);
+      run('takeown.exe', ['/F', file, '/A']);
+      run('icacls.exe', [file, '/grant', 'Administrators:F']);
+      renameSync(file, `${file}.hidden`);
+      hidden.push(file);
+    }
+    note(`  hidden from System32: ${hidden.map((f) => path.basename(f)).join(', ') || 'nothing was there'}`);
+    // Only Windows on the PATH: other tools on the runner carry their own copies.
+    const bare = { ...env };
+    for (const k of Object.keys(bare)) if (k.toLowerCase() === 'path') delete bare[k];
+    bare.PATH = `${system32};${env.SystemRoot}`;
+    const start = (exe, args) => spawnSync(exe, args, { env: bare, cwd: TMP, encoding: 'utf8', timeout: 60_000 }).status;
+    const NO_DLL = 3221225781; // 0xC0000135: a DLL was not found
+    const oldCode = start(oldCore, ['--version']);
+    check('the 0.2.0 core does not start here (so the runtime really is gone)', oldCode === NO_DLL, `exit ${oldCode}`);
+    for (const [name, args] of [['ltcd.exe', ['--version']], ['ltc.exe', ['--version']], ['lt-whisper.exe', ['--help']],
+      [path.join('diarize', 'sherpa-onnx-offline-speaker-diarization.exe'), ['--help']]]) {
+      const code = start(path.join(INSTALL, name), args);
+      check(`${path.basename(name)} starts`, code === 0, `exit ${code}`);
+    }
+    const app = spawn(path.join(INSTALL, 'local-transcribe.exe'), [], { env: bare, stdio: 'ignore', detached: true });
+    app.unref();
+    await sleep(8000);
+    check('the app starts and stays open', pids('local-transcribe.exe').length > 0);
+    check('the core it started answers', !!(await answers()));
+  } finally {
+    for (const file of hidden) renameSync(`${file}.hidden`, file);
   }
   await clean();
 }
