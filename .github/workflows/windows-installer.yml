@@ -13,7 +13,7 @@ jobs:
   install:
     name: ${{ matrix.kind }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75 # clicking through the wizard is slow on the arm64 machines
     strategy:
       fail-fast: false
       matrix:
