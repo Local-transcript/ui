@@ -282,7 +282,7 @@ jobs:
   # Install, update and uninstall the freshly built Windows packages on clean machines.
   windows-test:
     needs: [prepare, build]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && contains(needs.prepare.outputs.matrix, '"windows"') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && contains(needs.prepare.outputs.build-matrix, '"windows"') }}
     uses: ./.github/workflows/windows-installer.yml
 
   publish:
