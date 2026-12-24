@@ -238,6 +238,31 @@ jobs:
             --config src-tauri/tauri.engine.conf.json --config src-tauri/tauri.diarize.conf.json \
             --config src-tauri/tauri.core.conf.json "${extra[@]}" --config src-tauri/tauri.sidecars.conf.json
 
+      # The packages as they ship: no program in them may need a DLL that a clean
+      # Windows lacks (VCRUNTIME140.dll and friends).
+      - name: Check what the Windows packages need
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $bundle = "src-tauri/target/${{ matrix.target }}/release/bundle"
+          $out = Join-Path $env:RUNNER_TEMP 'unpacked'
+          $packages = @(Get-ChildItem "$bundle/nsis/*.exe", "$bundle/msi/*.msi" -ErrorAction SilentlyContinue)
+          if ($packages.Count -eq 0) { throw 'No Windows packages to check' }
+          foreach ($p in $packages) {
+            $dir = Join-Path $out $p.Extension.Trim('.')
+            if ($p.Extension -eq '.msi') {
+              $r = Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/a', "`"$($p.FullName)`"", '/qn', "TARGETDIR=`"$dir`""
+              if ($r.ExitCode -ne 0) { throw "msiexec /a failed: $($r.ExitCode)" }
+              Remove-Item "$dir/*.msi"
+            } else {
+              & 'C:\Program Files\7-Zip\7z.exe' x -y "-o$dir" $p.FullName | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "7z failed: $LASTEXITCODE" }
+            }
+            Write-Host "== $($p.Name)"
+            node scripts/check-windows-deps.mjs $dir
+            if ($LASTEXITCODE -ne 0) { throw "$($p.Name) needs files Windows does not include" }
+          }
+
       - name: Collect installers
         shell: bash
         run: |
@@ -254,9 +279,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Install, update and uninstall the freshly built Windows packages on clean machines.
+  windows-test:
+    needs: [prepare, build]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && contains(needs.prepare.outputs.matrix, '"windows"') }}
+    uses: ./.github/workflows/windows-installer.yml
+
   publish:
     name: Publish ${{ matrix.platform }} release
-    needs: [prepare, build]
+    needs: [prepare, build, windows-test]
     # Publish each platform independently: a failed ARM build must not block the others.
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
     strategy:
@@ -264,6 +295,10 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.publish-matrix) }}
     runs-on: ubuntu-latest
     steps:
+      - name: Windows installers must have passed their tests
+        if: matrix.platform == 'windows' && needs.windows-test.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@v6
 
       - uses: actions/download-artifact@v7
