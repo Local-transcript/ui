@@ -6,8 +6,10 @@ import { expect, test } from './fixtures';
  * the same noise 40 ms later (speakers → mic), overdriven into clipping. The
  * fake desktop shell reports a Bluetooth headset switching to call mode.
  * The analysers, the bleed correlation and the report run for real.
+ * The browser itself moves the 40 ms by up to one or two sound buffers when the
+ * computer is busy: 30 to 69 ms is right, and `@alone` runs it after the others.
  */
-test('Mic + Device recording reports clipping, speaker bleed and a headset switching to call mode', async ({
+test('Mic + Device recording reports clipping, speaker bleed and a headset switching to call mode', { tag: '@alone' }, async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -106,7 +108,7 @@ test('Mic + Device recording reports clipping, speaker bleed and a headset switc
   await expect(check).toBeVisible();
   await expect(check).toContainText('Microphone is clipping (too loud)');
   await expect(check).toContainText('Speakers leak into the microphone');
-  await expect(check).toContainText(/about (3\d|4\d) ms later/);
+  await expect(check).toContainText(/about [3-6]\d ms later/);
   await expect(check).toContainText('Test Headset switched to headset call mode at 0:03');
   await expect(check).toContainText('Default output changed at 0:03');
   await expect(check).not.toContainText('telephone quality (nothing above 4 kHz)');

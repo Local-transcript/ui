@@ -234,7 +234,7 @@ follows your operating system's own diagnostic-data settings.
 | `npm run build` | Typecheck + frontend build |
 | `npx tsc --noEmit` | Typecheck |
 | `npx vitest run` | Unit tests |
-| `npx playwright test` | E2E (6 specs) |
+| `npm run e2e` | E2E; a sound test that needs a quiet computer runs last, on its own |
 | `npm run bench -- --limit 3` | Transcription accuracy (WER) harness |
 | `cd src-tauri && cargo test` | Rust tests (12) |
 

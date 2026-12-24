@@ -54,7 +54,9 @@ jobs:
         run: npm run build
 
       - name: Playwright (${{ matrix.project }})
-        run: npx playwright test --project=${{ matrix.project }} --reporter=line
+        run: |
+          npx playwright test --project=${{ matrix.project }} --reporter=line --grep-invert @alone
+          npx playwright test --project=${{ matrix.project }} --reporter=line --grep @alone
 
       - uses: actions/upload-artifact@v6
         if: failure()
