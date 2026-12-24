@@ -19,6 +19,11 @@ if (!['setup', 'msi'].includes(kind) || !OLD || !NEW) throw new Error('usage: <s
 const before = mode === 'before';
 
 const env = process.env;
+// From the file name, as collect-release.mjs writes it. A canary is named
+// 0.3.1-canary.5 and registers as 0.3.1-5 (the msi with a dot).
+const label = /_([^_\\/]+)_windows_/.exec(NEW)?.[1];
+if (!label) throw new Error(`No version in the file name: ${NEW}`);
+const VERSION = label.replace('-canary.', kind === 'msi' ? '.' : '-');
 const INSTALL = kind === 'msi' ? path.join(env.ProgramFiles, 'Local Transcribe') : path.join(env.LOCALAPPDATA, 'Local Transcribe');
 const DATA = path.join(env.LOCALAPPDATA, 'Local Transcript Core');
 const TMP = path.join(env.RUNNER_TEMP, `wit-${kind}`);
@@ -258,7 +263,7 @@ async function updateOverRunningCore(busy, expected) {
 const clicker = path.join(TMP, 'wizard.ps1');
 writeFileSync(clicker, `param([string]$names, [string]$click = '')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -Name Ui -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
+Add-Type -Name Ui -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);'
 $ids = @(Get-Process -Name ($names -split ',') -ErrorAction SilentlyContinue | ForEach-Object Id)
 $any = [Windows.Automation.Condition]::TrueCondition
 $buttons = @()
@@ -268,16 +273,18 @@ foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Wind
     $n = $e.Current.Name
     if (-not $n) { continue }
     "text $($n -replace '\\s+', ' ')"
-    if ($e.Current.IsEnabled -and $e.Current.NativeWindowHandle) { $buttons += ,@($e, $w) }
+    if ($e.Current.IsEnabled -and $e.Current.NativeWindowHandle) { $buttons += $e }
   }
 }
 if ($click) {
   foreach ($p in $click -split ',') {
-    $hit = $buttons | Where-Object { ($_[0].Current.ClassName -like '*Button*') -and (($_[0].Current.Name -replace '&', '') -match "^$p( >)?$") } | Select-Object -First 1
+    $hit = $buttons | Where-Object { ($_.Current.ClassName -like '*Button*') -and (($_.Current.Name -replace '&', '') -match "^$p( >)?$") } | Select-Object -First 1
     if (-not $hit) { continue }
-    [void][Ui]::SetForegroundWindow([IntPtr]$hit[1].Current.NativeWindowHandle)
-    [void][Ui]::PostMessage([IntPtr]$hit[0].Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
-    "clicked $($hit[0].Current.Name)"
+    $h = [IntPtr]$hit.Current.NativeWindowHandle
+    # A message box takes BM_CLICK only while it is the active window.
+    [void][Ui]::SetForegroundWindow([Ui]::GetAncestor($h, 2))
+    [void][Ui]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    "clicked $($hit.Current.Name)"
     break
   }
 }`);
@@ -335,7 +342,13 @@ const BUSY = /recording or transcribing/i;
 
 // ---- the 0.2.0 window, asked to call its core the way its own buttons do ----
 const DEBUG_PORT = 9223;
+// The environment variable alone is not enough: the app passes WebView2 its own
+// arguments. This override, per program name, is added to them.
+function allowDebugging() {
+  ps(`$k = 'HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item $k -Force | Out-Null; Set-ItemProperty $k 'local-transcribe.exe' '--remote-debugging-port=${DEBUG_PORT}'`);
+}
 function openApp() {
+  allowDebugging();
   spawn(path.join(INSTALL, 'local-transcribe.exe'), [], {
     detached: true, stdio: 'ignore',
     env: { ...env, WHISPER_CLI_PATH: fakeEngine, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${DEBUG_PORT}` },
@@ -346,14 +359,14 @@ async function windowCall(method, params = {}) {
   let pages;
   try {
     pages = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
-  } catch { return { closed: true }; }
+  } catch (e) { return { closed: e.cause?.code ?? e.message }; }
   const page = pages.find((p) => p.type === 'page');
-  if (!page) return { closed: true };
+  if (!page) return { closed: 'no page' };
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   try {
     return await new Promise((resolve) => {
       setTimeout(() => resolve({ err: 'no answer in 30 s' }), 30_000).unref();
-      socket.onerror = () => resolve({ closed: true });
+      socket.onerror = (e) => resolve({ closed: e.message ?? 'socket error' });
       socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: {
         awaitPromise: true, returnByValue: true,
         expression: `window.__TAURI_INTERNALS__.invoke('core_call', ${JSON.stringify({ method, params })}).then((v) => ({ ok: v ?? null }), (e) => ({ err: String(e) }))`,
@@ -382,12 +395,12 @@ async function outcome(w, start, expected, want) {
   const versions = registered().map((r) => r.version).join(', ') || 'none';
   const missing = PROGRAMS.filter((n) => !now[n]);
   note(`    afterwards: registered ${versions}; missing programs: ${missing.join(', ') || 'none'}; ltcd running: ${pids().length}`);
-  const isNew = same(now, expected) && versions === '0.3.0';
+  const isNew = same(now, expected) && versions === VERSION;
   const isOld = same(now, start.old) && versions === '0.2.0';
-  check('the app is complete (not half removed)', isNew || isOld, isNew ? 'all 0.3.0' : isOld ? 'all 0.2.0' : `missing ${missing.join(', ')}`);
+  check('the app is complete (not half removed)', isNew || isOld, isNew ? `all ${VERSION}` : isOld ? 'all 0.2.0' : `missing ${missing.join(', ')}`);
   const claim = w.said(/nothing was changed/i);
   if (claim) check('"nothing was changed" is true', isOld, claim);
-  if (want === 'new') check('0.3.0 is installed', isNew && w.code === 0, `exit ${w.code}`);
+  if (want === 'new') check(`${VERSION} is installed`, isNew && w.code === 0, `exit ${w.code}`);
   if (want === 'old') check('0.2.0 is left as it was', isOld);
   if (!(await answers())) await startCore();
   check('meetings and settings are unchanged', (await rpc('db.getAll', { store: 'meetings' })).length === 2
@@ -603,7 +616,8 @@ async function main() {
   check('update while the core runs idle exits 0 (no restart asked)', u.code === 0, `exit ${u.code}`);
   check('the old core was stopped', !u.alive);
   check('every program is the new one', same(u.now, expected), differing(u.now, expected));
-  check('only one copy is registered, as 0.3.0', registered().length === 1 && registered()[0].version === '0.3.0');
+  check(`only one copy is registered, as ${VERSION}`, registered().length === 1 && registered()[0].version === VERSION,
+    registered().map((r) => r.version).join(', '));
   s = await startCore();
   check('the new core answers', !!s, `pid ${s.pid}`);
   check('meetings and settings from 0.2.0 are unchanged', (await snapshot()) === u.data);
