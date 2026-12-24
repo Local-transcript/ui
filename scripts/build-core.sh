@@ -31,6 +31,11 @@ esac
 EXT=""
 case "$TARGET" in *-windows-*) EXT=".exe" ;; esac
 
+# Windows: build the C runtime in. No installer brings VCRUNTIME140.dll, and a
+# PC without it cannot start the core.
+case "$TARGET" in
+  *-windows-msvc) export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C target-feature=+crt-static" ;;
+esac
 ( cd "$WORK" && cargo build --release --locked --target "$TARGET" -p ltcd -p ltc )
 
 mkdir -p "$OUT_DIR"

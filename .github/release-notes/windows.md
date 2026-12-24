@@ -8,10 +8,10 @@ Private, on-device meeting recorder and transcriber. Your audio stays on your co
 ### New in 0.3.0
 
 - **Chat with your own Claude.** Open **Chat** and connect the Claude Code you already have on this computer. Nothing is sent until you click **Connect** and send a message; **Disconnect** is always there.
-- **Change the look by asking.** Write "make it dark with rounded corners" and the open app changes. Every change has **Undo**, and you can switch this off in Settings → Chat.
+- **Change the look by asking.** Write "make it dark with rounded corners" and the open app changes. You can undo the latest change, and you can switch this off in Settings → Chat.
 - **Looks.** A dark look called **Night**, looks you save under your own names, and **Ctrl+Shift+L** to go back to the standard look.
 - **Fixed:** the open window keeps working after the background service restarts, and a finished live transcript is no longer marked "processing" again when you stop a recording.
-- **Changed:** the app no longer checks for updates. To update, install the new version over the old one.
+- **Changed:** the app no longer checks for updates. To update, install the new version over the old one. If the app is busy, for example transcribing, the installer asks you to let it finish first.
 
 **Privacy of Chat:** your messages, and the earlier ones in that chat, go to Anthropic through your own Claude account. Recordings and transcripts are not added. Clicking **Connect** also allows look changes; Claude can then read the current look and the names of your saved looks. Claude Code adds basic details itself, such as the chat folder's path (it usually contains your computer user name). Claude can only answer and change the look: it cannot run commands, open files, use the web or read your meetings.
 

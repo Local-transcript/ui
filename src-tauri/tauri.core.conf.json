@@ -3,6 +3,15 @@
     "externalBin": ["binaries/ltcd", "binaries/ltc"],
     "resources": {
       "binaries/local-transcript-core-LICENSE.txt": "licenses/local-transcript-core-LICENSE.txt"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": ["windows/stop-core.wxs"],
+        "componentGroupRefs": ["LtStopCore"]
+      }
     }
   }
 }
