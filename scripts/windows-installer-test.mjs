@@ -378,6 +378,7 @@ async function personSeesMessage(pid) {
   child.on('exit', (c) => { code = c; });
   const reader = path.join(TMP, 'windows.ps1');
   writeFileSync(reader, `Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Name Ui -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);'
 $all = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
 foreach ($w in $all) {
   foreach ($e in $w.FindAll([Windows.Automation.TreeScope]::Subtree, [Windows.Automation.Condition]::TrueCondition)) {
@@ -385,14 +386,19 @@ foreach ($w in $all) {
     if ($n) { $n }
     # Click through the msi's pages; its check runs after the person presses Install.
     if ($args[0] -eq 'msi' -and $w.Current.Name -like '*Local Transcribe*' -and $n -match '^&?(Next|Install)$' -and $e.Current.IsEnabled) {
-      try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "clicked $n" } catch {}
+      # BM_CLICK on the button's own window: msi buttons ignore UIAutomation's Invoke here.
+      [void][Ui]::SetForegroundWindow([IntPtr]$w.Current.NativeWindowHandle)
+      $sent = [Ui]::PostMessage([IntPtr]$e.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+      "clicked $n (handle $($e.Current.NativeWindowHandle), sent $sent)"
     }
   }
 }`);
   let message = '', seen = '';
   for (let i = 0; i < 30 && !message && code === null; i++) {
     await sleep(2000);
-    const text = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', reader, kind]).stdout;
+    const out = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', reader, kind]);
+    if (i === 1 && out.stderr) console.log(`    reader: ${out.stderr.slice(0, 1500)}`);
+    const text = out.stdout;
     for (const l of text.split(/\r?\n/).filter((l) => l.startsWith('clicked '))) console.log(`    ${l}`);
     message = text.split(/\r?\n/).find((l) => /recording or transcribing/i.test(l)) ?? '';
     if (text.trim()) seen = text;
