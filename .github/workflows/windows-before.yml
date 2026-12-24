@@ -5,7 +5,7 @@ name: Windows update as it is today
 on:
   push:
     branches: [team/windows-installer]
-    paths: ['.github/workflows/windows-before.yml']
+    paths: ['.github/workflows/windows-before.yml', 'scripts/windows-installer-test.mjs']
 
 permissions:
   contents: read
@@ -13,37 +13,20 @@ permissions:
 
 jobs:
   before:
-    name: ${{ matrix.kind }}
+    name: msi
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { kind: setup, suffix: '-setup.exe' }
-          - { kind: msi, suffix: '.msi' }
     steps:
       - uses: actions/checkout@v6
-      - name: Get 0.2.0 and the drafted 0.3.0
+      - name: Get 0.2.0 and the last built 0.3.0
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_x64${{ matrix.suffix }}' -D old
-          gh run download 51604743148 -n release-windows-x64 -D new
-      - name: What the drafted programs need
+          gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_x64.msi' -D old
+          gh run download 51620908798 -n release-windows-x64 -D new
+      - name: Install, update, uninstall
         shell: bash
         run: |
-          pkg=$(cygpath -w new/LocalTranscriber_0.3.0_windows_x64${{ matrix.suffix }})
-          if [ "${{ matrix.kind }}" = msi ]; then
-            MSYS_NO_PATHCONV=1 msiexec.exe /a "$pkg" /qn TARGETDIR="$(cygpath -w "$RUNNER_TEMP/draft")"
-            rm -f "$RUNNER_TEMP"/draft/*.msi
-          else
-            '/c/Program Files/7-Zip/7z.exe' x -y -o"$(cygpath -w "$RUNNER_TEMP/draft")" "$pkg" > /dev/null
-          fi
-          node scripts/check-windows-deps.mjs "$(cygpath -w "$RUNNER_TEMP/draft")" || echo "(recorded: the draft has this fault)"
-      - name: Update while the old core runs
-        shell: bash
-        run: |
-          node scripts/windows-installer-test.mjs ${{ matrix.kind }} \
-            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_x64${{ matrix.suffix }})" \
-            "$(cygpath -w new/LocalTranscriber_0.3.0_windows_x64${{ matrix.suffix }})" before
+          node scripts/windows-installer-test.mjs msi \
+            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_x64.msi)" \
+            "$(cygpath -w new/LocalTranscriber_0.3.0_windows_x64.msi)"

@@ -389,13 +389,15 @@ foreach ($w in $all) {
     }
   }
 }`);
-  let message = '';
+  let message = '', seen = '';
   for (let i = 0; i < 30 && !message && code === null; i++) {
     await sleep(2000);
     const text = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', reader, kind]).stdout;
     for (const l of text.split(/\r?\n/).filter((l) => l.startsWith('clicked '))) console.log(`    ${l}`);
     message = text.split(/\r?\n/).find((l) => /recording or transcribing/i.test(l)) ?? '';
+    if (text.trim()) seen = text;
   }
+  if (!message) console.log(`    on screen: ${[...new Set(seen.split(/\r?\n/))].join(' | ').slice(0, 3000)}`);
   check('a plain message appears', !!message, message || `installer exit ${code}`);
   run('taskkill.exe', ['/F', '/T', '/IM', kind === 'msi' ? 'msiexec.exe' : path.basename(NEW)]);
   await sleep(3000);
