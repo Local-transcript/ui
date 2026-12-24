@@ -160,8 +160,14 @@ for (const size of SIZES) {
       core.connected = true;
       await openChat(page);
       await expect(message(page)).toBeVisible();
-      await core.call('agent.send', { text: 'Asked in another window' });
       await message(page).fill('Me too');
+      // After start the window reads the state once more. Let it finish: this is about a reply it does not know of yet.
+      await expect(async () => {
+        const calls = core.calls.length;
+        await page.waitForTimeout(600);
+        expect(core.calls.length).toBe(calls);
+      }).toPass();
+      await core.call('agent.send', { text: 'Asked in another window' });
       await message(page).press('Enter');
       await expect(panel(page).getByRole('alert')).toContainText('busy with another reply');
       await expect(message(page)).toHaveValue('Me too');

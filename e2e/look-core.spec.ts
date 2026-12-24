@@ -57,6 +57,31 @@ async function act(page: Page, mode: string): Promise<void> {
   await expect(button(page, 'Send')).toBeVisible();
 }
 
+test('what another window does with the agent arrives here: connect, No, off, on', async ({ page }) => {
+  await open(page, { connected: false });
+  const set = (on: boolean) => core.call('agent.setSwitch', { group: 'look', on });
+  await expect(button(page, /^Connect/)).toBeVisible();
+  await core.call('agent.connect', { agent: 'claude-code' });
+  await expect(message(page)).toBeVisible();
+  const ask = panel(page).getByRole('group', { name: 'Allow look changes' });
+  await expect(ask).toBeVisible();
+  await set(false);
+  await expect(ask).toHaveCount(0);
+
+  await page.goto('/#/settings/chat');
+  const own = page.getByRole('checkbox', { name: 'Let Claude Code change the look' });
+  await expect(own).not.toBeChecked();
+  await set(true);
+  await expect(own).toBeChecked();
+  await set(false);
+  await expect(own).not.toBeChecked();
+
+  // Also what was done while this window had no connection for events.
+  await core.stop();
+  await set(true);
+  await expect(own).toBeChecked();
+});
+
 for (const size of SIZES) test.describe(`${size.width} px`, () => {
   test.use({ viewport: size });
 

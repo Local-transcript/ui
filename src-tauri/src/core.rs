@@ -8,7 +8,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::collections::VecDeque;
 use std::time::Duration;
 
 use ltc_protocol::client::{Client, ConnectError};
@@ -57,7 +56,7 @@ pub struct CoreState {
     app: std::sync::OnceLock<tauri::AppHandle>,
     launch: tokio::sync::OnceCell<Launch>,
     events_started: AtomicBool,
-    events: Arc<Mutex<VecDeque<Value>>>,
+    events: Arc<Mutex<Vec<Value>>>,
 }
 
 /// How to start the core: the binary, and the speaker-detection runtime it
@@ -313,17 +312,30 @@ fn may_repeat(method: &str, error: &str) -> bool {
     }
 }
 
+/// The core events the app follows. The page and the browser tests read the same file.
+fn followed() -> Vec<&'static str> {
+    serde_json::from_str(include_str!("../../src/platform/core-events.json")).expect("core-events.json is a list of names")
+}
+
 /// The core's events for the app, on a connection of their own.
 async fn subscribe_events() -> Result<tokio::sync::mpsc::Receiver<Value>, String> {
     let client = Client::connect(&ltc_protocol::socket_path()).await.map_err(|e| e.to_string())?;
-    client.subscribe(&["look.changed", "agent.action"]).await.map_err(|e| e.message)
+    client.subscribe(&followed()).await.map_err(|e| e.message)
 }
 
-/// Keep the newest 128: the app reads them only while its page is alive.
-async fn push_event(queue: &Mutex<VecDeque<Value>>, event: Value) {
+/// Keep the newest of each type: the page takes an event as "read this again", and
+/// reads them only while it is alive. So many of one type never push out another.
+async fn push_event(queue: &Mutex<Vec<Value>>, event: Value) {
     let mut queue = queue.lock().await;
-    if queue.len() == 128 { queue.pop_front(); }
-    queue.push_back(event);
+    queue.retain(|old| old["type"] != event["type"]);
+    queue.push(event);
+}
+
+/// Events were missed: have the page read everything again.
+async fn push_all(queue: &Mutex<Vec<Value>>) {
+    for kind in followed() {
+        push_event(queue, serde_json::json!({ "type": kind })).await;
+    }
 }
 
 impl CoreState {
@@ -387,7 +399,8 @@ impl CoreState {
         tauri::async_runtime::spawn(async move {
             loop {
                 while let Some(event) = events.recv().await {
-                    push_event(&queue, event).await;
+                    // The core sent more than this connection could take.
+                    if event["type"] == "events.lagged" { push_all(&queue).await; } else { push_event(&queue, event).await; }
                 }
                 // The core ended or was restarted. Look for the next one, quietly:
                 // only a call may start it, this never does.
@@ -395,8 +408,7 @@ impl CoreState {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     if let Ok(events) = subscribe_events().await { break events; }
                 };
-                // Changes in between were missed: have the app read the look again.
-                push_event(&queue, serde_json::json!({ "type": "look.changed" })).await;
+                push_all(&queue).await;
             }
         });
         Ok(())
@@ -419,7 +431,7 @@ pub async fn core_events_start(state: tauri::State<'_, CoreState>) -> Result<(),
 #[tauri::command]
 pub async fn core_events_poll(state: tauri::State<'_, CoreState>) -> Result<Vec<Value>, String> {
     let mut queue = state.events.lock().await;
-    Ok(queue.drain(..).collect())
+    Ok(std::mem::take(&mut *queue))
 }
 
 /// A call with binary parts: the request body is the binary part (may be
@@ -510,6 +522,20 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn many_events_of_one_type_push_out_no_other() {
+        let queue = tokio::sync::Mutex::default();
+        for kind in ["look.changed", "agent.action"] {
+            super::push_event(&queue, serde_json::json!({ "type": kind })).await;
+        }
+        for n in 0..1000 {
+            super::push_event(&queue, serde_json::json!({ "type": "agent.state", "n": n })).await;
+        }
+        let left = queue.into_inner();
+        assert_eq!(left.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(), ["look.changed", "agent.action", "agent.state"]);
+        assert_eq!(left[2]["n"], 999);
+    }
+
     #[test]
     fn params_header_is_percent_decoded() {
         assert_eq!(super::urlish_decode("%7B%22rate%22%3A16000%7D"), r#"{"rate":16000}"#);
@@ -560,5 +586,49 @@ mod live {
             }
             assert!(answered, "no new core after {wait} ms");
         }
+    }
+    async fn next_events(state: &CoreState, wanted: &str) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..100 {
+            let new = std::mem::take(&mut *state.events.lock().await);
+            seen.extend(new.iter().map(|e| e["type"].as_str().unwrap_or_default().to_string()));
+            if seen.iter().any(|kind| kind == wanted) { return seen; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no {wanted}, only {seen:?}");
+    }
+
+    /// Two windows on one core: a change made in the first reaches the second.
+    /// `CLAUDE_BIN` must be the core's `fake_agent`.
+    #[tokio::test]
+    #[ignore]
+    async fn core_bridge_tells_another_window_about_the_agent() {
+        let (first, second) = (CoreState::default(), CoreState::default());
+        first.call("agent.disconnect", Value::Null, None).await.unwrap();
+        second.start_events().await.unwrap();
+        second.events.lock().await.clear();
+
+        first.call("agent.connect", serde_json::json!({ "agent": "claude-code" }), None).await.unwrap();
+        next_events(&second, "agent.state").await;
+        let switch = |on: bool| first.call("agent.setSwitch", serde_json::json!({ "group": "look", "on": on }), None);
+        switch(false).await.unwrap();
+        next_events(&second, "agent.state").await;
+
+        // A look change, then more switches than the queue ever held, while the page is not reading.
+        first.call("look.use", serde_json::json!({ "id": "night" }), None).await.unwrap();
+        for n in 0..150 { switch(n % 2 == 0).await.unwrap(); }
+        let seen = next_events(&second, "agent.state").await;
+        assert!(seen.iter().any(|kind| kind == "look.changed"), "{seen:?}");
+        assert!(seen.len() <= followed().len() + 1, "{seen:?}");
+
+        // The core is replaced: everything is read again.
+        first.call("core.shutdown", Value::Null, None).await.unwrap();
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if first.call("core.hello", Value::Null, None).await.is_ok() { break; }
+        }
+        let mut again = next_events(&second, "agent.state").await;
+        again.extend(std::mem::take(&mut *second.events.lock().await).iter().map(|e| e["type"].as_str().unwrap().to_string()));
+        for kind in followed() { assert!(again.iter().any(|a| a == kind), "{kind} not in {again:?}"); }
     }
 }

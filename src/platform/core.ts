@@ -13,6 +13,11 @@
  * keeps the in-webview path.
  */
 
+import followed from './core-events.json' with { type: 'json' };
+
+/** What the shell asks the core to report (src-tauri/src/core.rs reads the same file). Each means: read this again. */
+export const CORE_EVENTS: readonly string[] = followed;
+
 interface TauriInternals {
   invoke: <T>(
     cmd: string,
@@ -28,8 +33,8 @@ function internals(): TauriInternals | null {
 }
 
 let coreMode = false;
-/** Look changes from before the subscription were not reported: the next poll asks for the look once. */
-let lookUnread = false;
+/** Changes from before the subscription were not reported: the next poll asks for everything once. */
+let unread = false;
 
 /** True when the core does the work (decided by `detectCore`). */
 export function isCoreApp(): boolean {
@@ -67,7 +72,7 @@ export async function startCoreEvents(): Promise<void> {
   const t = internals();
   if (!t) return;
   await t.invoke<void>('core_events_start');
-  lookUnread = true;
+  unread = true;
 }
 
 /** Read queued core events from the shell's local event bridge. */
@@ -75,9 +80,9 @@ export async function pollCoreEvents(): Promise<Array<{ type?: string; rev?: num
   const t = internals();
   if (!t) return [];
   const events = await t.invoke<Array<{ type?: string; rev?: number }>>('core_events_poll');
-  if (!lookUnread) return events;
-  lookUnread = false;
-  return [...(events ?? []), { type: 'look.changed' }];
+  if (!unread) return events;
+  unread = false;
+  return [...(events ?? []), ...CORE_EVENTS.map((type) => ({ type }))];
 }
 
 /** Ask the shell for the core once; starts it when needed (the shell does). */

@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/
 import { connect, type Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
+import { CORE_EVENTS } from '../src/platform/core';
 
 /**
  * A REAL local-transcript-core (`LTCD=<path to ltcd>`) for the browser tests,
@@ -182,9 +183,9 @@ export class TestCore {
     if (!this.listener || again) {
       const client = await CoreClient.open(join(this.root, 'core.sock')).catch(() => undefined);
       if (!client) return [];
-      await client.call('events.subscribe', { types: ['look.changed', 'agent.action'] });
+      await client.call('events.subscribe', { types: CORE_EVENTS });
       this.listener = client;
-      if (again) client.events.push({ type: 'look.changed' });
+      if (again) client.events.push(...CORE_EVENTS.map((type) => ({ type })));
     }
     return this.listener.events.splice(0);
   }

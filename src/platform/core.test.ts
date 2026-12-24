@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { detectCore, isCoreApp, pollCoreEvents, setCoreMode } from './core';
+import { AGENT_ACTION_EVENT, AGENT_STATE_EVENT } from './agent';
+import { CORE_EVENTS, detectCore, isCoreApp, pollCoreEvents, setCoreMode } from './core';
 import { invokeDesktop, invokeDesktopRaw } from './desktop';
 
 type Invoke = (cmd: string, args?: unknown, opts?: { headers?: Record<string, string> }) => Promise<unknown>;
@@ -78,6 +79,10 @@ describe('core mode', () => {
 });
 
 describe('the subscription to core events', () => {
+  it('has every event the page acts on (App.tsx)', () => {
+    expect([...CORE_EVENTS].sort()).toEqual([AGENT_ACTION_EVENT, AGENT_STATE_EVENT, 'look.changed'].sort());
+  });
+
   let starts: number;
   let fail: string | null;
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -94,12 +99,12 @@ describe('the subscription to core events', () => {
   };
   afterEach(() => { vi.useRealTimers(); });
 
-  it('is tried again after a passing failure, and then the look is read once: changes in between were missed', async () => {
+  it('is tried again after a passing failure, and then everything is read once: changes in between were missed', async () => {
     await begin('The connection to the core is closed.');
     expect([starts, await pollCoreEvents()]).toEqual([1, []]);
     fail = null;
     await pass(1_000);
-    expect([starts, await pollCoreEvents(), await pollCoreEvents()]).toEqual([2, [{ type: 'look.changed' }], []]);
+    expect([starts, await pollCoreEvents(), await pollCoreEvents()]).toEqual([2, CORE_EVENTS.map((type) => ({ type })), []]);
     await pass(600_000);
     expect(starts).toBe(2);
   });
