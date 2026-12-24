@@ -32,7 +32,7 @@ offline after that.
 | `LocalTranscriber_{{VERSION}}_linux_amd64.rpm` | Fedora / RHEL / openSUSE. |
 | `…_linux_arm64.deb` · `.AppImage` · `.rpm` | The same for ARM64. |
 
-The speech model download uses `curl`. The `.deb` and `.rpm` install it for you. With the AppImage, install it once yourself if it is missing (Ubuntu: `sudo apt install curl`).
+The speech model download and some Exchange calendar sign-ins use `curl`. The `.deb` and `.rpm` install it for you. With the AppImage, install it once yourself if it is missing (Ubuntu: `sudo apt install curl`).
 
 Terminal install: `sudo apt install ./LocalTranscriber_{{VERSION}}_linux_amd64.deb`
 

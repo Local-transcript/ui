@@ -179,12 +179,14 @@ jobs:
         shell: bash
         run: echo "rev=$(grep -o 'rev = "[0-9a-f]*"' src-tauri/Cargo.toml | head -1 | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
 
+      # The runner's system is in the key: e2e.yml caches a core built on a newer
+      # Ubuntu, and that one does not start on the systems a release supports.
       - name: Cache local-transcript-core
         id: core-cache
         uses: actions/cache@v5
         with:
           path: .core-bin
-          key: ltc-core-${{ steps.core-rev.outputs.rev }}-${{ matrix.target }}-${{ hashFiles('scripts/build-core.sh') }}
+          key: release-ltc-core-${{ matrix.os }}-${{ steps.core-rev.outputs.rev }}-${{ matrix.target }}-${{ hashFiles('scripts/build-core.sh') }}
 
       - name: Build local-transcript-core (ltcd + ltc)
         if: steps.core-cache.outputs.cache-hit != 'true'
@@ -262,6 +264,13 @@ jobs:
             node scripts/check-windows-deps.mjs $dir
             if ($LASTEXITCODE -ne 0) { throw "$($p.Name) needs files Windows does not include" }
           }
+
+      # The packages as they ship: everything in them must run on Ubuntu 22.04.
+      - name: Check what the Linux packages need
+        if: matrix.platform == 'ubuntu'
+        run: |
+          sudo apt-get install -y libarchive-tools binutils
+          scripts/check-linux-deps.sh "src-tauri/target/${{ matrix.target }}/release/bundle"
 
       - name: Collect installers
         shell: bash
