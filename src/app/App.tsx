@@ -14,6 +14,12 @@ import { isTypingTarget, keyParts, matches, shortcuts, subscribeShortcuts } from
 import { useQuickRecord } from './quick-record';
 import { remindToRecord, usePrefsVersion } from './preferences';
 import { useUpcoming } from './upcoming';
+import { agentChat } from './agent-chat';
+import { AGENT_ACTION_EVENT, AGENT_STATE_EVENT } from '../platform/agent';
+import { ChatPanel } from './components/ChatPanel.tsx';
+import { drawAnswer, isUnread, LOOK_CHANGED, readLookAgain, restoreStandardLook } from './look';
+import { loadAppearance } from './theme';
+import { pollCoreEvents } from '../platform/core';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
 export function Keys({ binding }: { binding: string }): React.JSX.Element {
@@ -26,8 +32,8 @@ export function useShortcuts(): ReturnType<typeof shortcuts> {
 }
 
 // Layout per DESIGN.md (Halftone Window): dotted desk → nav window (wordmark,
-// Home / Library / Settings, background-run cells, model status, theme, REC /
-// Record) → content → footer. Setup is full-screen; the recording room is ink.
+// Home / Library / Settings / Chat, background-run cells, model status, theme, REC /
+// Record) → content (with the chat beside it) → footer. Setup is full-screen; the recording room is ink.
 function Shell(): React.JSX.Element {
   const {
     route, go, recordingState, modelMeta, remoteAsrConfig, updateInfo, txStage, txProgress, meetings, pauseRecording, resumeRecording,
@@ -36,12 +42,41 @@ function Shell(): React.JSX.Element {
   const keys = useShortcuts();
   const quickRecord = useQuickRecord();
   usePrefsVersion();
+  useEffect(() => {
+    let running = false;
+    const refresh = async (): Promise<void> => {
+      if (running) return;
+      running = true;
+      try {
+        const events = await pollCoreEvents();
+        if (events.some((event) => event.type === AGENT_ACTION_EVENT)) void agentChat.refreshCurrent();
+        if (events.some((event) => event.type === AGENT_STATE_EVENT)) void agentChat.stateChanged();
+        if (events.some((event) => event.type === 'look.changed')) {
+          try {
+            await drawAnswer();
+            window.dispatchEvent(new Event(LOOK_CHANGED));
+          } catch { readLookAgain(loadAppearance()); }
+        }
+      } catch { /* Reconnect and focus recovery below will fetch the current value. */ }
+      finally { running = false; }
+    };
+    const timer = window.setInterval(() => void refresh(), 250);
+    const focus = (): void => { void drawAnswer().catch((err) => { if (isUnread(err)) readLookAgain(loadAppearance()); }); };
+    window.addEventListener('focus', focus);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', focus); };
+  }, []);
   const live = recordingState === 'RECORDING' || recordingState === 'PAUSED';
 
   // Global keys (Settings → App & updates lets the user rebind them).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = isTypingTarget(e.target);
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'l' && !e.altKey && !e.metaKey) {
+        // Also while typing: right after the chat made an ugly look, the cursor is in its message field.
+        e.preventDefault();
+        void restoreStandardLook();
+        return;
+      }
       if (matches(e, keys.record)) {
         e.preventDefault();
         if (live) go({ name: 'active' });
@@ -124,11 +159,33 @@ function Shell(): React.JSX.Element {
   const onHome = route.name === 'home';
   const onLibrary = route.name === 'library' || route.name === 'detail' || route.name === 'wrapup';
 
+  // Chat with the user's own agent: beside the screen, or in its place on a
+  // narrow window (`.has-chat` in styles.css), where going to a screen closes it.
+  const chatOpen = useSyncExternalStore(agentChat.subscribe, () => agentChat.get().open);
+  const chatButton = useRef<HTMLButtonElement>(null);
+  const closeChat = useCallback(() => {
+    agentChat.close();
+    chatButton.current?.focus();
+  }, []);
+  const place = JSON.stringify(route);
+  useEffect(() => {
+    if (route.name === 'setup' || chatCoversScreen()) agentChat.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place]);
+
   if (route.name === 'setup') return <Setup step={route.step ?? 1} />;
 
   return (
-    <div className={`layout${route.name === 'active' ? ' is-room' : ''}`}>
-      <nav className="topbar" aria-label="Main">
+    <div className={`layout${route.name === 'active' ? ' is-room' : ''}${chatOpen ? ' has-chat' : ''}`}>
+      <nav
+        className="topbar"
+        aria-label="Main"
+        onClick={(e) => {
+          // Also when the screen asked for is the one behind the chat.
+          const to = (e.target as Element).closest('.brand, .navlink, .cell:not(.theme-cell)');
+          if (to && to !== chatButton.current && chatCoversScreen()) agentChat.close();
+        }}
+      >
         <button type="button" className="brand" title="Home" onClick={() => go({ name: 'home' })}>
           <span className="dots" aria-hidden="true">
             <i />
@@ -155,6 +212,16 @@ function Shell(): React.JSX.Element {
           onClick={() => go({ name: 'settings' })}
         >
           Settings
+        </button>
+        <button
+          ref={chatButton}
+          type="button"
+          className={`navlink${chatOpen ? ' is-open' : ''}`}
+          aria-expanded={chatOpen}
+          aria-controls={chatOpen ? 'agent-chat' : undefined}
+          onClick={() => (chatOpen ? agentChat.close() : agentChat.open())}
+        >
+          Chat
         </button>
         <span className="topbar-fill" aria-hidden="true" />
         {running.map((id) => (
@@ -199,68 +266,76 @@ function Shell(): React.JSX.Element {
         )}
       </nav>
 
-      <main className="main">
-        <div className={`container${route.name === 'home' || route.name === 'library' || route.name === 'detail' || route.name === 'active' || route.name === 'settings' || route.name === 'wrapup' ? ' wide' : ''}`}>
-          {route.name === 'active' ? (
-            <RecordingRoom />
-          ) : route.name === 'detail' ? (
-            <MeetingScreen id={route.id} query={route.q} tab={route.tab} />
-          ) : route.name === 'wrapup' ? (
-            <WrapUp id={route.id} step={route.step} />
-          ) : route.name === 'settings' ? (
-            <Settings />
-          ) : route.name === 'library' ? (
-            <Library view={route.view ?? 'list'} initialQuery={route.q} />
-          ) : (
-            <Home />
+      <div className="workspace">
+        <main className="main">
+          <div className={`container${route.name === 'home' || route.name === 'library' || route.name === 'detail' || route.name === 'active' || route.name === 'settings' || route.name === 'wrapup' ? ' wide' : ''}`}>
+            {route.name === 'active' ? (
+              <RecordingRoom />
+            ) : route.name === 'detail' ? (
+              <MeetingScreen id={route.id} query={route.q} tab={route.tab} />
+            ) : route.name === 'wrapup' ? (
+              <WrapUp id={route.id} step={route.step} />
+            ) : route.name === 'settings' ? (
+              <Settings />
+            ) : route.name === 'library' ? (
+              <Library view={route.view ?? 'list'} initialQuery={route.q} />
+            ) : (
+              <Home />
+            )}
+          </div>
+          {finished && (
+            <div className="notice-toast" role="status">
+              <span>
+                {finished.ok ? 'Transcript ready' : 'Transcription failed'}: {titleOf(finished.id)}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  go({ name: 'detail', id: finished.id });
+                  setFinished(null);
+                }}
+              >
+                Open
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setFinished(null)}>
+                Dismiss
+              </button>
+            </div>
           )}
-        </div>
-        {finished && (
-          <div className="notice-toast" role="status">
-            <span>
-              {finished.ok ? 'Transcript ready' : 'Transcription failed'}: {titleOf(finished.id)}
-            </span>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => {
-                go({ name: 'detail', id: finished.id });
-                setFinished(null);
-              }}
-            >
-              Open
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => setFinished(null)}>
-              Dismiss
-            </button>
-          </div>
-        )}
-        {reminder && !finished && (
-          <div className="notice-toast" role="status" aria-label="Meeting starting">
-            <span>{reminder.title} starts now.</span>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => {
-                setReminder(null);
-                void quickRecord(reminder.id);
-              }}
-            >
-              ● Record
-            </button>
-            <button type="button" className="btn btn-sm" onClick={() => setReminder(null)}>
-              Dismiss
-            </button>
-          </div>
-        )}
-      </main>
+          {reminder && !finished && (
+            <div className="notice-toast" role="status" aria-label="Meeting starting">
+              <span>{reminder.title} starts now.</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  setReminder(null);
+                  void quickRecord(reminder.id);
+                }}
+              >
+                ● Record
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setReminder(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+        </main>
+        {chatOpen && <ChatPanel onClose={closeChat} />}
+      </div>
       <footer className="footer-band">
         {remoteServer
           ? `Your recordings stay on this device; Transcribe sends their speech to ${remoteServer}.`
-          : 'Your recording and transcript stay on this device. Nothing leaves it unless you upload it.'}
+          : 'Your recording and transcript stay on this device. Nothing leaves it unless you upload it or send it in Chat.'}
       </footer>
     </div>
   );
+}
+
+/** The chat takes the place of the screen (same width as in styles.css). */
+function chatCoversScreen(): boolean {
+  return window.matchMedia('(max-width: 980px)').matches;
 }
 
 export function App(): React.JSX.Element {

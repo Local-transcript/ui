@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useApp, type SettingsTab } from '../store.tsx';
 import { groupByTier, type CatalogModel } from '../../asr/model-tiers';
 import {
@@ -47,7 +47,10 @@ import {
   StorageCards,
 } from '../components/settings/SectionCards.tsx';
 import { GitlabProjectPicker } from '../components/GitlabPicker.tsx';
+import { activeLook, watchLook } from '../look';
 import { AppearanceSettings } from '../components/AppearanceSettings.tsx';
+import { ChatSettings } from '../components/ChatSettings.tsx';
+import { LookSettings } from '../components/LookSettings.tsx';
 import { LiveTranscriptionSettings, AutoTranscribeSettings } from '../components/LiveTranscription.tsx';
 import { RemoteTranscriptionSettings } from '../components/RemoteTranscription.tsx';
 import { nativeRecordingEnabled, setNativeRecordingEnabled } from '../../audio/native-recorder';
@@ -80,6 +83,7 @@ const SECTIONS: Array<[SettingsTab, string, string]> = [
   ['integrations', 'GitLab & calendar', 'Issues, wiki, events'],
   ['storage', 'Storage & privacy', 'Disk, keeping audio, network'],
   ['appearance', 'Appearance', 'Colours, depth, motion'],
+  ['chat', 'Chat', 'What your agent may change'],
   ['app', 'App', 'Version, shortcuts, diagnostics'],
 ];
 
@@ -187,12 +191,30 @@ export function Settings(): React.JSX.Element {
       });
   }, [llmDraft.preset]);
 
-  const [tab, setTab] = useState<SettingsTab>(
+  // The only setting for chat is about looks: no section with a core that has none.
+  const hasLooks = useSyncExternalStore(watchLook, activeLook) !== null;
+  const [picked, setTab] = useState<SettingsTab>(
     route.name === 'settings' && route.tab ? route.tab : 'models',
   );
   useEffect(() => {
     if (route.name === 'settings' && route.tab) setTab(route.tab);
   }, [route]);
+  const tab = picked === 'chat' && !hasLooks ? 'models' : picked;
+
+  // Where the tabs are a row that scrolls (narrow window, chat open), the chosen
+  // one is brought into sight. Only sideways, and only when it is not all there.
+  const sections = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const row = sections.current!;
+    const chosen = row.querySelector('.active')!;
+    const observer = new ResizeObserver(() => {
+      const [out, in_] = [row.getBoundingClientRect(), chosen.getBoundingClientRect()];
+      if (in_.left < out.left || in_.right > out.right) row.scrollLeft += in_.left - out.left - (out.width - in_.width) / 2;
+    });
+    observer.observe(row);
+    observer.observe(chosen);
+    return () => observer.disconnect();
+  }, [tab, hasLooks]);
   const [autoCheck, setAutoCheckState] = useState(getAutoCheck);
   const [updateBusy, setUpdateBusy] = useState<'checking' | 'installing' | null>(null);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
@@ -295,8 +317,8 @@ export function Settings(): React.JSX.Element {
       </div>
 
       <div className="settings-layout">
-      <nav className="settings-nav" aria-label="Settings sections">
-        {SECTIONS.map(([id, label, hint]) => (
+      <nav ref={sections} className="settings-nav" aria-label="Settings sections">
+        {SECTIONS.filter(([id]) => id !== 'chat' || hasLooks).map(([id, label, hint]) => (
           <button
             key={id}
             type="button"
@@ -325,7 +347,9 @@ export function Settings(): React.JSX.Element {
         </>
       )}
 
-      {tab === 'appearance' && <AppearanceSettings />}
+      {tab === 'appearance' && <><LookSettings /><AppearanceSettings /></>}
+
+      {tab === 'chat' && <ChatSettings />}
 
       {tab === 'app' && (
       <>

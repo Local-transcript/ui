@@ -49,7 +49,7 @@ Legacy hashes (`#/new`, `#/calendar`, old settings tabs) redirect.
 
 | Canvas / DESIGN.md | App element |
 | --- | --- |
-| Nav window | `.topbar`: `.brand`, `.navlink` Home / Library / Settings, `.topbar-fill`, status cells, `.theme-quick` (brand/accent popover), then `.cell.record` **● Record** or `.cell.live` **● REC mm:ss** |
+| Nav window | `.topbar`: `.brand`, `.navlink` Home / Library / Settings / Chat (`.is-open` while the chat panel is open), `.topbar-fill`, status cells, `.theme-quick` (brand/accent popover), then `.cell.record` **● Record** or `.cell.live` **● REC mm:ss** |
 | Page head | `.page-head` pink (Library, Meeting, Wrap-up); `.page-head.is-tool` panel (Settings) |
 | Window | `.card`; title bar = first `strong` / `.model-title` / `.card-title` |
 | Primary action (hot) | `.btn-hero` (Home Start recording, setup), nav **● Record**, `.btn-stop` |

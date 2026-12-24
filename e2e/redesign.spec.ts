@@ -103,3 +103,40 @@ test('shortcuts can be rebound and reset', async ({ page }) => {
   await card.getByRole('button', { name: 'Reset' }).click();
   await expect(card.getByRole('button', { name: 'Change: Mark a moment' })).toContainText('M');
 });
+
+test('Ctrl+Shift+L cannot be chosen, and the look shortcut wins where it is stored', async ({ page }) => {
+  await page.goto('/#/settings/app');
+  const card = page.getByLabel('Keyboard shortcuts');
+  for (const name of ['Change: New recording / back to the running one', 'Change: Search everything']) {
+    const key = card.getByRole('button', { name });
+    const before = await key.innerText();
+    await key.click();
+    await page.keyboard.press('Control+Shift+L');
+    await expect(card.getByRole('alert')).toHaveText('Ctrl+Shift+L always brings back the standard look. Press another key.');
+    await expect(key).toHaveText('Press a key…');
+    await page.keyboard.press('Escape');
+    await expect(card.getByRole('alert')).toHaveCount(0);
+    await expect(key).toHaveText(before);
+    await key.click();
+    await page.keyboard.press('Control+Shift+L');
+    await page.keyboard.press('Control+Shift+K');
+    await expect(card.getByRole('alert')).toHaveCount(0);
+    await expect(key).toHaveText('Ctrl Shift K');
+    await card.getByRole('button', { name: 'Reset' }).click();
+  }
+
+  // Chosen in an older version.
+  await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((k) => k.endsWith('shortcuts'))!;
+    localStorage.setItem(key, JSON.stringify({ record: 'Ctrl+Shift+L', search: 'Ctrl+Shift+L' }));
+  });
+  await page.reload();
+  const record = card.getByRole('button', { name: 'Change: New recording / back to the running one' });
+  await expect(record).toHaveText('Ctrl Shift L');
+  await page.keyboard.press('Control+Shift+L');
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/#\/settings\/app$/);
+  await record.click();
+  await page.keyboard.press('Control+j');
+  await expect(record).toHaveText('Ctrl J');
+});

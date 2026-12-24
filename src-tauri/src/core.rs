@@ -7,17 +7,56 @@
 //! (next to this executable), else `ltcd` on PATH.
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ltc_protocol::client::{Client, ConnectError};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
+/// The app's connection, and whether the core has ended it. `Client` alone does
+/// not tell: a call made after the core ended would wait for its answer forever.
+#[derive(Clone)]
+struct Connection {
+    client: Arc<Client>,
+    ended: tokio::sync::watch::Receiver<bool>,
+}
+
+impl Connection {
+    async fn new(client: Client) -> Self {
+        let (tell, ended) = tokio::sync::watch::channel(false);
+        // The events themselves go unused here: the stream is only here to end
+        // with the connection.
+        let events = client.subscribe(&["look.changed"]).await.ok();
+        tauri::async_runtime::spawn(async move {
+            match events {
+                Some(mut events) => {
+                    while events.recv().await.is_some() {}
+                    let _ = tell.send(true);
+                }
+                None => tell.closed().await,
+            }
+        });
+        Self { client: Arc::new(client), ended }
+    }
+
+    async fn call(&self, method: &str, params: Value, binary: Option<Vec<u8>>) -> Result<(Value, Option<Vec<u8>>), String> {
+        let mut ended = self.ended.clone();
+        tokio::select! {
+            biased;
+            answer = self.client.call_raw(method, params, binary) => answer.map_err(|e| e.message),
+            Ok(_) = ended.wait_for(|ended| *ended) => Err("The core closed the connection.".into()),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct CoreState {
-    client: Mutex<Option<Arc<Client>>>,
+    client: Mutex<Option<Connection>>,
     app: std::sync::OnceLock<tauri::AppHandle>,
     launch: tokio::sync::OnceCell<Launch>,
+    events_started: AtomicBool,
+    events: Arc<Mutex<Vec<Value>>>,
 }
 
 /// How to start the core: the binary, and the speaker-detection runtime it
@@ -262,6 +301,43 @@ async fn replace_if_incompatible(client: Client, launch: &Launch) -> Result<Clie
     wait_for_core().await
 }
 
+/// Whether a call that failed with `error` may be made again on a new
+/// connection. "The core closed the connection." can also mean that the core
+/// already did it: a message or a transcript must not go out twice, so those
+/// are repeated only when the call was never handed over.
+fn may_repeat(method: &str, error: &str) -> bool {
+    match method {
+        "agent.send" | "summary.run" | "summary.text" => error == "The connection to the core is closed.",
+        _ => error.contains("connection"),
+    }
+}
+
+/// The core events the app follows. The page and the browser tests read the same file.
+fn followed() -> Vec<&'static str> {
+    serde_json::from_str(include_str!("../../src/platform/core-events.json")).expect("core-events.json is a list of names")
+}
+
+/// The core's events for the app, on a connection of their own.
+async fn subscribe_events() -> Result<tokio::sync::mpsc::Receiver<Value>, String> {
+    let client = Client::connect(&ltc_protocol::socket_path()).await.map_err(|e| e.to_string())?;
+    client.subscribe(&followed()).await.map_err(|e| e.message)
+}
+
+/// Keep the newest of each type: the page takes an event as "read this again", and
+/// reads them only while it is alive. So many of one type never push out another.
+async fn push_event(queue: &Mutex<Vec<Value>>, event: Value) {
+    let mut queue = queue.lock().await;
+    queue.retain(|old| old["type"] != event["type"]);
+    queue.push(event);
+}
+
+/// Events were missed: have the page read everything again.
+async fn push_all(queue: &Mutex<Vec<Value>>) {
+    for kind in followed() {
+        push_event(queue, serde_json::json!({ "type": kind })).await;
+    }
+}
+
 impl CoreState {
     /// Called once from `lib.rs` setup; the launch plan (which may copy the
     /// core out of an AppImage) is worked out on first use, off the main thread.
@@ -283,28 +359,59 @@ impl CoreState {
             .clone()
     }
 
-    async fn client(&self) -> Result<Arc<Client>, String> {
+    async fn client(&self) -> Result<Connection, String> {
         let mut guard = self.client.lock().await;
         if let Some(c) = guard.as_ref() {
-            return Ok(c.clone());
+            if !*c.ended.borrow() {
+                return Ok(c.clone());
+            }
         }
         let launch = self.launch().await;
-        let c = Arc::new(connect(&launch).await?);
+        let c = Connection::new(connect(&launch).await?).await;
         *guard = Some(c.clone());
         Ok(c)
     }
 
-    /// One call; a broken connection (core restarted) is reopened once.
+    /// One call; a broken connection (core restarted) is reopened once, and
+    /// the call repeated when that is safe (`may_repeat`).
     pub async fn call(&self, method: &str, params: Value, binary: Option<Vec<u8>>) -> Result<(Value, Option<Vec<u8>>), String> {
         let client = self.client().await?;
-        match client.call_raw(method, params.clone(), binary.clone()).await {
-            Err(e) if e.message.contains("connection") => {
+        match client.call(method, params.clone(), binary.clone()).await {
+            Err(e) if e.contains("connection") => {
                 *self.client.lock().await = None;
+                if !may_repeat(method, &e) {
+                    return Err(e);
+                }
                 let client = self.client().await?;
-                client.call_raw(method, params, binary).await.map_err(|e| e.message)
+                client.call(method, params, binary).await
             }
-            other => other.map_err(|e| e.message),
+            other => other,
         }
+    }
+
+    async fn start_events(&self) -> Result<(), String> {
+        if self.events_started.swap(true, Ordering::SeqCst) { return Ok(()); }
+        let mut events = match subscribe_events().await {
+            Ok(events) => events,
+            Err(error) => { self.events_started.store(false, Ordering::SeqCst); return Err(error); }
+        };
+        let queue = self.events.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                while let Some(event) = events.recv().await {
+                    // The core sent more than this connection could take.
+                    if event["type"] == "events.lagged" { push_all(&queue).await; } else { push_event(&queue, event).await; }
+                }
+                // The core ended or was restarted. Look for the next one, quietly:
+                // only a call may start it, this never does.
+                events = loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    if let Ok(events) = subscribe_events().await { break events; }
+                };
+                push_all(&queue).await;
+            }
+        });
+        Ok(())
     }
 }
 
@@ -312,6 +419,19 @@ impl CoreState {
 #[tauri::command]
 pub async fn core_call(state: tauri::State<'_, CoreState>, method: String, params: Option<Value>) -> Result<Value, String> {
     state.call(&method, params.unwrap_or(Value::Null), None).await.map(|(v, _)| v)
+}
+
+/// Start one separate event connection after the regular core connection exists.
+#[tauri::command]
+pub async fn core_events_start(state: tauri::State<'_, CoreState>) -> Result<(), String> {
+    state.start_events().await
+}
+
+/// Drain queued core events; the UI polls this small local queue to preserve a single event path.
+#[tauri::command]
+pub async fn core_events_poll(state: tauri::State<'_, CoreState>) -> Result<Vec<Value>, String> {
+    let mut queue = state.events.lock().await;
+    Ok(std::mem::take(&mut *queue))
 }
 
 /// A call with binary parts: the request body is the binary part (may be
@@ -389,6 +509,34 @@ mod tests {
     }
 
     #[test]
+    fn a_message_or_summary_the_core_may_have_received_is_not_repeated() {
+        let (unsent, unclear) = ("The connection to the core is closed.", "The core closed the connection.");
+        for method in ["agent.send", "summary.run", "summary.text"] {
+            assert!(super::may_repeat(method, unsent), "{method}");
+            assert!(!super::may_repeat(method, unclear), "{method}");
+            assert!(!super::may_repeat(method, "The provider refused the connection."), "{method}");
+        }
+        for method in ["agent.chat", "agent.status", "core.shutdown", "db.put"] {
+            assert!(super::may_repeat(method, unsent) && super::may_repeat(method, unclear), "{method}");
+            assert!(!super::may_repeat(method, "Not found"), "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn many_events_of_one_type_push_out_no_other() {
+        let queue = tokio::sync::Mutex::default();
+        for kind in ["look.changed", "agent.action"] {
+            super::push_event(&queue, serde_json::json!({ "type": kind })).await;
+        }
+        for n in 0..1000 {
+            super::push_event(&queue, serde_json::json!({ "type": "agent.state", "n": n })).await;
+        }
+        let left = queue.into_inner();
+        assert_eq!(left.iter().map(|e| e["type"].as_str().unwrap()).collect::<Vec<_>>(), ["look.changed", "agent.action", "agent.state"]);
+        assert_eq!(left[2]["n"], 999);
+    }
+
+    #[test]
     fn params_header_is_percent_decoded() {
         assert_eq!(super::urlish_decode("%7B%22rate%22%3A16000%7D"), r#"{"rate":16000}"#);
         assert_eq!(super::urlish_decode("plain%"), "plain%");
@@ -416,5 +564,71 @@ mod live {
         state.call("recordings.writeChunk", chunk, None).await.unwrap();
         let (_, bytes) = state.call("recordings.read", serde_json::json!({ "meetingId": "bridge-test", "track": "" }), None).await.unwrap();
         assert_eq!(bytes.unwrap(), vec![0, 1, 2]);
+    }
+
+    /// The core ends while the app is open (update, crash): the next call must
+    /// reach a new core, not wait forever on the old connection.
+    #[tokio::test]
+    #[ignore]
+    async fn core_bridge_goes_on_after_the_core_was_restarted() {
+        let state = CoreState::default();
+        state.call("core.hello", Value::Null, None).await.unwrap();
+        for wait in [0, 5, 500] {
+            state.call("core.shutdown", Value::Null, None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            let mut answered = false;
+            // A core that is still closing may refuse; only waiting forever is wrong.
+            for _ in 0..20 {
+                let call = state.call("core.hello", Value::Null, None);
+                let answer = tokio::time::timeout(Duration::from_secs(10), call).await.expect("the call never came back");
+                if answer.is_ok() { answered = true; break; }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(answered, "no new core after {wait} ms");
+        }
+    }
+    async fn next_events(state: &CoreState, wanted: &str) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..100 {
+            let new = std::mem::take(&mut *state.events.lock().await);
+            seen.extend(new.iter().map(|e| e["type"].as_str().unwrap_or_default().to_string()));
+            if seen.iter().any(|kind| kind == wanted) { return seen; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("no {wanted}, only {seen:?}");
+    }
+
+    /// Two windows on one core: a change made in the first reaches the second.
+    /// `CLAUDE_BIN` must be the core's `fake_agent`.
+    #[tokio::test]
+    #[ignore]
+    async fn core_bridge_tells_another_window_about_the_agent() {
+        let (first, second) = (CoreState::default(), CoreState::default());
+        first.call("agent.disconnect", Value::Null, None).await.unwrap();
+        second.start_events().await.unwrap();
+        second.events.lock().await.clear();
+
+        first.call("agent.connect", serde_json::json!({ "agent": "claude-code" }), None).await.unwrap();
+        next_events(&second, "agent.state").await;
+        let switch = |on: bool| first.call("agent.setSwitch", serde_json::json!({ "group": "look", "on": on }), None);
+        switch(false).await.unwrap();
+        next_events(&second, "agent.state").await;
+
+        // A look change, then more switches than the queue ever held, while the page is not reading.
+        first.call("look.use", serde_json::json!({ "id": "night" }), None).await.unwrap();
+        for n in 0..150 { switch(n % 2 == 0).await.unwrap(); }
+        let seen = next_events(&second, "agent.state").await;
+        assert!(seen.iter().any(|kind| kind == "look.changed"), "{seen:?}");
+        assert!(seen.len() <= followed().len() + 1, "{seen:?}");
+
+        // The core is replaced: everything is read again.
+        first.call("core.shutdown", Value::Null, None).await.unwrap();
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if first.call("core.hello", Value::Null, None).await.is_ok() { break; }
+        }
+        let mut again = next_events(&second, "agent.state").await;
+        again.extend(std::mem::take(&mut *second.events.lock().await).iter().map(|e| e["type"].as_str().unwrap().to_string()));
+        for kind in followed() { assert!(again.iter().any(|a| a == kind), "{kind} not in {again:?}"); }
     }
 }

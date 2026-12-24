@@ -102,6 +102,8 @@ pub fn run() {
             gpu::native_asr_enable_gpu,
             core::core_call,
             core::core_call_raw,
+            core::core_events_start,
+            core::core_events_poll,
             opencode::native_opencode_status,
             opencode::native_opencode_summarize,
             claude_code::native_claude_status,

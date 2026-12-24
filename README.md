@@ -39,6 +39,11 @@ audio.
 - **Action items → GitLab issues / calendar events** — after an LLM summary, pick action
   items and turn each into a GitLab issue or a company-calendar event (editable drafts,
   nothing is sent until you approve).
+- **Chat with your own agent** — open Chat in the navigation to write to the Claude Code you
+  already have on this computer, with your own account, also while you record. The chats are
+  kept on this computer until you delete them. If you allow it, the agent can also change how
+  the app looks: read the look, change it, use a ready-made or saved one and save it under a
+  new name. Each change is a line in the chat with Undo.
 - **Full-text search**, TXT/Markdown/JSON + audio export, per-meeting delete that
   removes every trace (OPFS chunks + IndexedDB).
 - **Built for long meetings** — collapsible sections with a jump bar, a transcript that
@@ -187,6 +192,25 @@ all run on this computer. It goes online **only when you click something**:
 | Company calendar | You open Calendar, test, detect or approve an event (invitees you typed get the server's invitation e-mail) | Your calendar server |
 | Transcription server (Open WebUI) | You turned it on in Settings → Models and click Transcribe / Test connection (or Transcribe after recording is on): the recording's speech goes there as 16 kHz WAV pieces | The server you configured |
 | LLM summary | You click Summarize (Ollama stays local; API/Open WebUI/OpenCode/Claude Code send the transcript to that provider) | The endpoint you configured |
+| Chat | You click Connect in Chat and send a message: what you write goes out, and the agent sends the earlier messages of that chat along. Recordings and transcripts are not added; text you paste is. If you allow look changes, the current look and the names of your saved looks go out too, when the agent asks for them; without that they are not sent. Claude Code adds basic details to each request: the chat folder's full path (it normally contains your computer user name), the system version, the date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. A proxy that your traffic goes through (for example a company one) can also read them. Chat can refuse to run, see below. Opening Chat only looks for the agent on this computer | Anthropic, through your own Claude Code and its account |
+
+**When Chat refuses.** Claude Code applies an `env` block (settings it reads as environment
+variables) from some of its own files to every message: it could add web search or send your
+messages to another server. While such a block is there and not empty, or one of the files cannot
+be read or understood, Chat does not connect or send, and says which file it is. There is no way
+to continue anyway. The files are Claude Code's own (`~/.claude.json` and `~/.claude/.config.json`,
+or the same in your `CLAUDE_CONFIG_DIR`; yours to edit) and your company's rules for it (for
+whoever manages those). Company rules that name a helper program (`policyHelper` or
+`policyHelpers`) are refused too, because it could supply such a block; the helper is never run or
+read. Only these parts are checked, and nothing in them is shown or logged. Chats you already have
+can still be read and deleted. Company rules that a server sends while Claude Code is starting, or
+that sit in the Windows registry or a macOS management profile, cannot be checked, and a block
+written in the moment between the check and the start is missed. A reply that uses anything besides
+text is stopped and marked as failed.
+
+With Omarchy's account switcher, Chat checks and uses the Claude account that is active there, and
+refuses when the switcher gives no usable answer. A chat stays with the account it was started
+with: to continue it, switch back to that account, or start a new chat.
 
 Settings → Storage & privacy → **Network activity** lists every connection the
 app made in the last 30 days (where, why, what was sent). Speaker detection
@@ -210,7 +234,7 @@ follows your operating system's own diagnostic-data settings.
 | `npm run build` | Typecheck + frontend build |
 | `npx tsc --noEmit` | Typecheck |
 | `npx vitest run` | Unit tests |
-| `npx playwright test` | E2E (6 specs) |
+| `npm run e2e` | E2E; a sound test that needs a quiet computer runs last, on its own |
 | `npm run bench -- --limit 3` | Transcription accuracy (WER) harness |
 | `cd src-tauri && cargo test` | Rust tests (12) |
 

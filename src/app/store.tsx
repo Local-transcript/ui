@@ -112,6 +112,9 @@ import { StopTrace, formatStopTrace, nextPaint } from '../domain/stop-trace';
 /** Longest wait for one best-effort teardown step when a recording stops. */
 const STOP_STEP_TIMEOUT_MS = 3000;
 
+/** The core transcribes this live run and saves its text and status itself. */
+const committedByCore = (live: LiveTranscriber) => (live as unknown as { committedByCore?: boolean }).committedByCore === true;
+
 /** Print the Stop timings to the console and, on desktop, the terminal. */
 function reportStopTrace(trace: StopTrace): void {
   const line = formatStopTrace(trace.steps, trace.totalMs());
@@ -127,8 +130,9 @@ export type SettingsTab =
   | 'integrations'
   | 'storage'
   | 'appearance'
+  | 'chat'
   | 'app';
-const SETTINGS_TABS: SettingsTab[] = ['models', 'recording', 'after', 'summaries', 'integrations', 'storage', 'appearance', 'app'];
+const SETTINGS_TABS: SettingsTab[] = ['models', 'recording', 'after', 'summaries', 'integrations', 'storage', 'appearance', 'chat', 'app'];
 /** Settings tabs before the redesign (old links keep working). */
 const LEGACY_TABS: Record<string, SettingsTab> = {
   calendar: 'integrations',
@@ -1320,7 +1324,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         try {
           const segments = await transcriber.finish((r) => setTxProgress((p) => ({ ...p, [meetingId]: r })));
           const failed = transcriber.snapshot().status === 'failed';
-          if ((transcriber as unknown as { committedByCore?: boolean }).committedByCore) {
+          if (committedByCore(transcriber)) {
             // The core committed the live text (or left the meeting untranscribed).
           } else if (!transcriber.wasCancelled && !failed && segments.length > 0) {
             await commitTranscript(meetingId, segments, {
@@ -1406,7 +1410,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       unfinished: false,
       ...(result.unsavedChunks > 0 ? { unsavedChunks: result.unsavedChunks } : {}),
       ...(diagnostics ? { diagnostics } : {}),
-      ...(liveRun ? { transcriptionStatus: 'processing' as const } : {}),
+      // The core marks its own live run, and may have finished it by now.
+      ...(liveRun && !committedByCore(liveRun) ? { transcriptionStatus: 'processing' as const } : {}),
     };
     // Saved with the meeting and printed to the terminal: a slow Stop names its step.
     stopPatch.stopTrace = { steps: [...trace.steps], totalMs: trace.totalMs() };
