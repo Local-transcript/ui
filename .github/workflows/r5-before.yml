@@ -60,3 +60,23 @@ jobs:
         run: |
           gh release download v0.2.0-windows -p "LocalTranscriber_0.2.0_windows_x64.msi" -D old
           node scripts/windows-installer-test.mjs msi "$(cygpath -w old/LocalTranscriber_0.2.0_windows_x64.msi)" "$(cygpath -w "$(ls new/*_windows_x64.msi)")" window
+  appdata:
+    name: tick delete app data during an update
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v6
+        with:
+          name: release-windows-x64
+          path: new
+          run-id: 51668039777
+          github-token: ${{ github.token }}
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.2.0-windows -p "LocalTranscriber_0.2.0_windows_x64-setup.exe" -D old
+          node scripts/windows-installer-test.mjs setup "$(cygpath -w old/LocalTranscriber_0.2.0_windows_x64-setup.exe)" "$(cygpath -w "$(ls new/*_windows_x64-setup.exe)")" appdata

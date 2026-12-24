@@ -2,7 +2,7 @@
 // Install, update and uninstall tests of the Windows installers, for a throwaway
 // GitHub runner: it installs, kills processes and deletes the app's data.
 //
-//   node scripts/windows-installer-test.mjs <setup|msi> <old-installer> <new-installer> [before|wizard|window|mixed|mixed-before]
+//   node scripts/windows-installer-test.mjs <setup|msi> <old-installer> <new-installer> [before|wizard|window|appdata|mixed|mixed-before]
 //
 // `before` only records what an update does while the old core runs; it fails
 // only when the test itself cannot run. `wizard` runs only the cases that click
@@ -418,6 +418,34 @@ async function oldWithWindow() {
   return { old: hashes(), data: await snapshot() };
 }
 
+/** What "Delete the application data" deletes, ticked in the middle of an update. Records only. */
+async function tickDeleteAppData() {
+  await scenario('Full wizard over 0.2.0, uninstalling first with "Delete the application data" ticked', async () => {
+    await clean();
+    if (install(OLD) !== 0) throw new Error('Old installer failed');
+    await startCore();
+    await seed();
+    killAll();
+    // What a version before 0.2.0 kept, and 0.2.0 has not moved over.
+    const roaming = path.join(env.APPDATA, 'io.localtranscribe.app'), local = path.join(env.LOCALAPPDATA, 'io.localtranscribe.app');
+    for (const [dir, file] of [[roaming, 'recordings/meetings/old-meeting/000000.wav'], [roaming, 'settings.json'], [local, 'EBWebView/Default/IndexedDB/old-transcripts']]) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), '{}');
+    }
+    const places = { 'pre-0.2.0 audio and settings': roaming, 'window storage (pre-0.2.0 transcripts)': local, 'meetings kept by 0.2.0': DATA, 'speech models': path.join(env.LOCALAPPDATA, 'Local Transcribe', 'models') };
+    const list = (label) => { for (const [name, dir] of Object.entries(places)) note(`    ${label}: ${name}: ${files(dir).length} files in ${dir}`); };
+    list('before');
+    const w = wizard();
+    const page = await w.until(/Delete the application data/i, 'OK,Next');
+    check('the old uninstaller offers the tick during an update', !!page);
+    await w.look('Delete the application data');
+    await w.finish('OK,Next,Uninstall,Install,Close');
+    await sleep(3000);
+    list('after');
+    note(`    registered: ${registered().map((r) => r.version).join(', ') || 'none'}`);
+  });
+}
+
 /** Never half an app: either all of 0.3.0, or all of 0.2.0 untouched. */
 async function outcome(w, start, expected, want) {
   await sleep(3000);
@@ -724,6 +752,11 @@ async function main() {
   if (PROGRAMS.some((n) => !expected[n])) throw new Error(`Could not unpack every program: ${JSON.stringify(expected)}`);
   note(`## ${kind}: ${path.basename(OLD)} → ${path.basename(NEW)}${before ? ' (before the fix)' : ''}`);
 
+  if (mode === 'appdata') {
+    await tickDeleteAppData();
+    await clean();
+    return;
+  }
   if (mode === 'window') {
     await msiWindowOpen(expected);
     await clean();
