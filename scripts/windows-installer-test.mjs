@@ -2,12 +2,14 @@
 // Install, update and uninstall tests of the Windows installers, for a throwaway
 // GitHub runner: it installs, kills processes and deletes the app's data.
 //
-//   node scripts/windows-installer-test.mjs <setup|msi> <old-installer> <new-installer> [before|wizard|window|appdata|mixed|mixed-before]
+//   node scripts/windows-installer-test.mjs <setup|msi> <old-installer> <new-installer> [before|wizard|window|inplace|mixed|mixed-before]
 //
 // `before` only records what an update does while the old core runs; it fails
 // only when the test itself cannot run. `wizard` runs only the cases that click
 // through the installer and those with a core that never answers.
 // `window` runs only the msi's full wizard while the old window is open.
+// `inplace` runs only the setup.exe updates over an installed copy, any version:
+// nothing is uninstalled first, so "Delete the application data" never shows.
 // `mixed` installs the old version with the other kind of file (.msi under a new
 // setup.exe, and the reverse): nothing may change. `mixed-before` only records.
 // LT_WAY and LT_LOAD narrow it to one way of running and `idle` or `busy`.
@@ -304,13 +306,13 @@ const FORWARD = 'OK,Next,Install,Uninstall,Close,Finish';
 const running = []; // wizards still open, so a failed scenario cannot leave one behind
 
 /** Starts an installer with its windows, and clicks in them on request. */
-function wizard(args = []) {
+function wizard(args = [], exe = NEW) {
   // A setup.exe over an msi install may start msiexec, with windows of its own.
-  const names = kind === 'msi' ? 'msiexec' : `${path.basename(NEW, '.exe')},uninstall${mixed ? ',msiexec' : ''}`;
+  const names = kind === 'msi' ? 'msiexec' : `${path.basename(exe, '.exe')},uninstall${mixed ? ',msiexec' : ''}`;
   const child = kind === 'msi'
     // Full interface, as on a double click: /passive and /qn show no messages at all.
     ? spawn('msiexec.exe', ['/i', NEW, '/norestart', ...args], { stdio: 'ignore' })
-    : spawn(NEW, args, { stdio: 'ignore' });
+    : spawn(exe, args, { stdio: 'ignore', windowsVerbatimArguments: exe !== NEW, argv0: `"${exe}"` });
   const w = { code: null, seen: new Set() };
   running.push(child);
   child.on('exit', (c) => { w.code = c; });
@@ -347,7 +349,7 @@ function wizard(args = []) {
     if (w.code === null) {
       note('    the installer is still open: closing it');
       console.log(ps(`Get-Process | Where-Object { $_.Name -like '*setup*' -or $_.Name -in 'uninstall','msiexec','local-transcribe' } | ForEach-Object { "$($_.Name) $($_.Id) '$($_.MainWindowTitle)'" }`));
-      run('taskkill.exe', ['/F', '/T', '/IM', kind === 'msi' ? 'msiexec.exe' : path.basename(NEW)]);
+      run('taskkill.exe', ['/F', '/T', '/IM', kind === 'msi' ? 'msiexec.exe' : path.basename(exe)]);
       await sleep(2000);
     }
     note(`    installer exit code ${w.code}`);
@@ -455,32 +457,112 @@ async function setupOpenedTwice(expected) {
   });
 }
 
-/** What "Delete the application data" deletes, ticked in the middle of an update. Records only. */
-async function tickDeleteAppData() {
-  await scenario('Full wizard over 0.2.0, uninstalling first with "Delete the application data" ticked', async () => {
+// ---- an update goes over the installed copy and never offers to delete data ----
+const DELETE_DATA = /Delete the application data/i;
+const OLD_VERSION = /_([^_\\/]+)_windows_/.exec(OLD)?.[1].replace('-canary.', '-');
+/** Every installed file and its hash; the uninstaller by name only. */
+const tree = (dir) => files(dir).map((p) => {
+  const name = path.relative(dir, p).toLowerCase();
+  return name === 'uninstall.exe' ? name : `${name} ${sha(p)}`;
+}).sort();
+const treeDiff = (a, b) => [...a.filter((x) => !b.includes(x)).map((x) => `extra ${x.split(' ')[0]}`), ...b.filter((x) => !a.includes(x)).map((x) => `missing ${x.split(' ')[0]}`)].join(', ');
+
+// What a version before 0.2.0 kept, and 0.2.0 has not moved over.
+const EARLIER = [
+  path.join(env.APPDATA, 'io.localtranscribe.app', 'recordings', 'meetings', 'old-meeting', '000000.wav'),
+  path.join(env.APPDATA, 'io.localtranscribe.app', 'settings.json'),
+  path.join(env.LOCALAPPDATA, 'io.localtranscribe.app', 'EBWebView', 'Default', 'IndexedDB', 'old-transcripts'),
+];
+function plantEarlier() {
+  for (const f of EARLIER) { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, 'from before 0.2.0'); }
+}
+const earlierKept = () => EARLIER.every((f) => existsSync(f) && readFileSync(f, 'utf8') === 'from before 0.2.0');
+
+/** `name -> target` of the Desktop and Start menu shortcuts that exist. */
+const shortcuts = () => ps(`$s = New-Object -ComObject WScript.Shell; foreach ($p in 'Desktop','Programs') { $l = Join-Path ([Environment]::GetFolderPath($p)) 'Local Transcribe.lnk'; if (Test-Path $l) { "$p|$($s.CreateShortcut($l).TargetPath)" } }`)
+  .split(/\r?\n/).filter(Boolean);
+const shortcutsTo = (dir) => ['Desktop', 'Programs'].every((p) => shortcuts().some((l) => l.toLowerCase() === `${p}|${path.join(dir, 'local-transcribe.exe')}`.toLowerCase()));
+
+async function inPlaceUpdate(way, busy, clean0, dir = INSTALL) {
+  const custom = dir !== INSTALL;
+  await scenario(`${way} over ${OLD_VERSION}${custom ? ' in a folder of its own' : ''}, core ${busy ? 'busy' : 'idle'}`, async () => {
     await clean();
-    if (install(OLD) !== 0) throw new Error('Old installer failed');
-    await startCore();
+    if (custom) {
+      rmSync(dir, { recursive: true, force: true });
+      const r = run(OLD, ['/S', `/D=${dir}`], { windowsVerbatimArguments: true });
+      if (r.status !== 0) throw new Error(`Old installer failed with ${r.status}`);
+    } else if (install(OLD) !== 0) throw new Error('Old installer failed');
+    plantEarlier();
+    const status = await startCore(dir);
     await seed();
-    killAll();
-    // What a version before 0.2.0 kept, and 0.2.0 has not moved over.
-    const roaming = path.join(env.APPDATA, 'io.localtranscribe.app'), local = path.join(env.LOCALAPPDATA, 'io.localtranscribe.app');
-    for (const [dir, file] of [[roaming, 'recordings/meetings/old-meeting/000000.wav'], [roaming, 'settings.json'], [local, 'EBWebView/Default/IndexedDB/old-transcripts']]) {
-      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-      writeFileSync(path.join(dir, file), '{}');
+    if (busy) await makeBusy();
+    const before = tree(dir), data = await snapshot();
+    let code, w;
+    if (way === 'silent') {
+      code = (await timed(NEW, ['/S'])).code;
+    } else {
+      w = wizard(way === '/P' ? ['/P'] : []);
+      if (way === 'wizard' && !busy) {
+        check('the first page offers to install over the copy', !!(await w.until(/is already on this computer/i, '')) && !!w.said(/Your meetings and settings stay/i));
+      }
+      await w.finish();
+      code = w.code;
+      check('no uninstall and no "Delete the application data" is offered', !w.said(DELETE_DATA) && !w.said(/already installed|Uninstall before/i));
     }
-    const places = { 'pre-0.2.0 audio and settings': roaming, 'window storage (pre-0.2.0 transcripts)': local, 'meetings kept by 0.2.0': DATA, 'speech models': path.join(env.LOCALAPPDATA, 'Local Transcribe', 'models') };
-    const list = (label) => { for (const [name, dir] of Object.entries(places)) note(`    ${label}: ${name}: ${files(dir).length} files in ${dir}`); };
-    list('before');
-    const w = wizard();
-    const page = await w.until(/Delete the application data/i, 'OK,Next');
-    check('the old uninstaller offers the tick during an update', !!page);
-    await w.look('Delete the application data');
-    await w.finish('OK,Next,Uninstall,Install,Close');
     await sleep(3000);
-    list('after');
-    note(`    registered: ${registered().map((r) => r.version).join(', ') || 'none'}`);
+    const versions = registered().map((r) => r.version).join(', ');
+    check('what versions before 0.2.0 kept is still there', earlierKept());
+    check('the shortcuts point at the app', shortcutsTo(dir), shortcuts().join('; '));
+    if (busy) {
+      // Closing the message of a wizard or /P run may end it with 10 as well.
+      check('the update is refused', code === 10, `exit ${code}`);
+      if (w) check('a plain message says it is busy', !!w.said(BUSY));
+      check('nothing was changed', !treeDiff(tree(dir), before) && versions === OLD_VERSION, `${versions}; ${treeDiff(tree(dir), before)}`);
+      check('the busy core goes on', pids().includes(status.pid) && (await answers())?.busy === true);
+      return;
+    }
+    check('the update exits 0', code === 0, `exit ${code}`);
+    check(`listed once, as ${VERSION}`, versions === VERSION, versions);
+    check('the files are exactly those of a clean install', !treeDiff(tree(dir), clean0), treeDiff(tree(dir), clean0));
+    if (custom) check('no second copy in the usual folder', files(INSTALL).length === 0);
+    check('the old service was stopped', !pids().includes(status.pid));
+    killAll(); // the finish page may have started the app
+    await sleep(1500);
+    await startCore(dir);
+    check('meetings and settings are unchanged', (await snapshot()) === data);
+    killAll();
+    await sleep(1500);
+    ps(`Start-Process (Join-Path ([Environment]::GetFolderPath('Programs')) 'Local Transcribe.lnk')`);
+    await sleep(8000);
+    check('the Start menu shortcut starts the app', pids('local-transcribe.exe').length > 0);
+    if (way !== 'wizard') return;
+
+    // Uninstalling is where the tick belongs; here it is ticked.
+    killAll();
+    await sleep(1500);
+    plantEarlier(); // the app that just ran may have touched them
+    const u = wizard([`_?=${dir}`], path.join(dir, 'uninstall.exe'));
+    check('a later uninstall offers "Delete the application data"', !!(await u.until(DELETE_DATA, 'OK,Next')));
+    await u.look('Delete the application data');
+    await u.finish('OK,Next,Uninstall,Close');
+    await sleep(3000);
+    check('the uninstall leaves no program', tree(dir).every((f) => f === 'uninstall.exe'), tree(dir).join(', '));
+    check('the uninstall removes the entry and the shortcuts', registered().length === 0 && shortcuts().length === 0, shortcuts().join('; '));
+    check('the ticked box deletes the app data', EARLIER.every((f) => !existsSync(f)));
+    check('the meetings of 0.2.0 and later stay', existsSync(path.join(DATA, 'meetings.db')));
   });
+}
+
+async function inPlaceUpdates() {
+  await clean();
+  if (install(NEW) !== 0) throw new Error('New installer failed');
+  const clean0 = tree(INSTALL);
+  for (const way of ['wizard', '/P', 'silent']) {
+    for (const busy of [false, true]) await inPlaceUpdate(way, busy, clean0);
+  }
+  await inPlaceUpdate('wizard', false, clean0, path.join(env.LOCALAPPDATA, 'Elsewhere LT'));
+  rmSync(path.join(env.APPDATA, 'io.localtranscribe.app'), { recursive: true, force: true });
+  rmSync(path.join(env.LOCALAPPDATA, 'io.localtranscribe.app'), { recursive: true, force: true });
 }
 
 /** Never half an app: either all of 0.3.0, or all of 0.2.0 untouched. */
@@ -562,21 +644,6 @@ async function setupWizard(expected) {
     await w.finish('OK');
     check('the window stays open', pids('local-transcribe.exe').length > 0);
     await outcome(w, start, expected, 'old');
-  });
-
-  await scenario('Full wizard over 0.3.0, choosing to uninstall first', async () => {
-    await clean();
-    if (install(NEW) !== 0) throw new Error('New installer failed');
-    await startCore();
-    await seed();
-    openApp();
-    await sleep(8000);
-    const w = wizard();
-    const page = await w.until(/already installed/i, 'OK,Next');
-    check('the wizard reaches the page about the installed copy', !!page);
-    await w.look('Uninstall Local Transcribe');
-    await w.finish();
-    await outcome(w, { old: expected }, expected, 'new');
   });
 }
 
@@ -794,7 +861,10 @@ async function neverAnswers(expected) {
 
 async function withWindows(expected) {
   await (kind === 'msi' ? msiWizard(expected) : setupWizard(expected));
-  if (kind === 'setup') await setupOpenedTwice(expected);
+  if (kind === 'setup') {
+    await setupOpenedTwice(expected);
+    await inPlaceUpdates();
+  }
   await lostStopRequest(expected);
   await neverAnswers(expected);
 }
@@ -804,8 +874,8 @@ async function main() {
   if (PROGRAMS.some((n) => !expected[n])) throw new Error(`Could not unpack every program: ${JSON.stringify(expected)}`);
   note(`## ${kind}: ${path.basename(OLD)} → ${path.basename(NEW)}${before ? ' (before the fix)' : ''}`);
 
-  if (mode === 'appdata') {
-    await tickDeleteAppData();
+  if (mode === 'inplace') {
+    await inPlaceUpdates();
     await clean();
     return;
   }

@@ -199,16 +199,52 @@ Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
   ${EndIf}
 !macroend
 
-; The wizard can run the old version's uninstaller before the install section,
-; and 0.2.0's knows nothing about the service: it would delete the app around a
-; running ltcd.exe. So before the first page of an interactive run: stop the
+; The wizard goes on for as long as the person likes. So before the first page
+; of an interactive run: stop the
 ; service, close the window (which would start it again) after asking, stop it
 ; once more, and hold ltcd.exe so that nothing starts it while the wizard is open.
 ;
-; The function sits in NSIS_HOOK_PREFINISHPAGE because the template inserts that
+; The functions sit in NSIS_HOOK_PREFINISHPAGE because the template inserts that
 ; hook outside any section, after the macros it needs are defined.
 !define MUI_CUSTOMFUNCTION_GUIINIT LtGuiInit
+; An installed copy is updated in place. The template would offer to uninstall it
+; first, and that uninstaller offers "Delete the application data", which also
+; deletes what versions before 0.2.0 kept. These two belong to the welcome page,
+; the last one before the template's page about the installed copy.
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW LtShowWelcome
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE LtLeaveWelcome
+Var LtInPlace
 !macro NSIS_HOOK_PREFINISHPAGE
+  Function LtShowWelcome
+    Push $0
+    ReadRegStr $0 SHCTX "${UNINSTKEY}" "UninstallString"
+    ${If} $0 != ""
+    ${AndIf} $UpdateMode <> 1
+      StrCpy $LtInPlace 1
+      SendMessage $mui.WelcomePage.Text ${WM_SETTEXT} 0 "STR:${PRODUCTNAME} is already on this computer. Click Install to put version ${VERSION} over it. Your meetings and settings stay."
+      GetDlgItem $0 $HWNDPARENT 1
+      SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^InstallBtn)"
+    ${EndIf}
+    Pop $0
+  FunctionEnd
+
+  ; With both set, the template skips its page about the installed copy and the
+  ; folder page, so the files go where the installed ones are.
+  Function LtLeaveWelcome
+    ${If} $LtInPlace = 1
+      StrCpy $PassiveMode 1
+      StrCpy $UpdateMode 1
+    ${EndIf}
+  FunctionEnd
+
+  ; The first section: undo that before anything reads the two.
+  Section "-LtPagesDone"
+    ${If} $LtInPlace = 1
+      StrCpy $PassiveMode 0
+      StrCpy $UpdateMode 0
+    ${EndIf}
+  SectionEnd
+
   Function LtStopBeforeWizard
     !insertmacro LtStopCore
     ${If} $R0 != ""

@@ -26,7 +26,6 @@ Private, on-device meeting recorder and transcriber. Your audio stays on your co
 - **The one-line install command from the website uses the `.exe`.** If you installed the `.msi`, download the new `.msi` instead.
 - **Let your work finish first.** While the app records or transcribes, the installer changes nothing. Summaries and Chat replies are cut off.
 - **The installer closes the app's window.** When you click through it, it asks first. If you cancel the update, close and reopen the app before you record.
-- **Never tick "Delete the application data".** It can erase meetings and recordings made before 0.2.0.
 - **To change from `.msi` to `.exe` or back:** finish your recording, close the app, restart the computer, remove Local Transcribe in Windows Settings → Apps (leave "Delete the application data" unticked), then install the new file.
 
 **Privacy of Chat:** your messages, and the earlier ones in that chat, go to Anthropic through your own Claude account. Recordings and transcripts are not added. Clicking **Connect** also allows look changes; Claude can then read the current look and the names of your saved looks. Claude Code adds basic details itself, such as the chat folder's path (it usually contains your computer user name). Claude can only answer and change the look: it cannot run commands, open files, use the web or read your meetings.
