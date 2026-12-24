@@ -9,6 +9,7 @@ import {
 import { CheckIcon } from '../components/icons.tsx';
 import { GITLAB_TARGET_LABELS, createGitlabClient, parseProjectUrl } from '../../integrations/gitlab';
 import type { GitlabTarget } from '../../integrations/gitlab';
+import { gitlabWithEdits } from '../../integrations/gitlab-store';
 import {
   LLM_PRESETS,
   LLM_PRESET_LABELS,
@@ -18,6 +19,7 @@ import {
   isLocalAgentPreset,
 } from '../../integrations/llm';
 import type { LlmPreset } from '../../integrations/llm';
+import { llmWithEdits } from '../../integrations/llm-store';
 import {
   CALENDAR_PROVIDER_LABELS,
   sogoCalendarUrl,
@@ -25,6 +27,8 @@ import {
   validateCalendarConfig,
 } from '../../integrations/calendar';
 import type { CalendarProvider } from '../../integrations/calendar';
+import { calendarWithEdits } from '../../integrations/calendar-store';
+import { useDraft } from '../use-draft';
 import {
   CALENDAR_SYSTEM_LABELS,
   detectFromServer,
@@ -124,17 +128,17 @@ export function Settings(): React.JSX.Element {
   >(null);
   const [micBusy, setMicBusy] = useState(false);
   const [micFailure, setMicFailure] = useState<MediaAccessFailure | null>(null);
-  const [gitlabDraft, setGitlabDraft] = useState(gitlabConfig);
+  const [gitlabDraft, setGitlabDraft] = useDraft(gitlabConfig, gitlabWithEdits);
   const [gitlabBusy, setGitlabBusy] = useState(false);
   const [gitlabMessage, setGitlabMessage] = useState<string | null>(null);
-  const [calDraft, setCalDraft] = useState(calendarConfig);
+  const [calDraft, setCalDraft] = useDraft(calendarConfig, calendarWithEdits);
   const [calBusy, setCalBusy] = useState(false);
   const [calMessage, setCalMessage] = useState<string | null>(null);
   const [detected, setDetected] = useState<DetectedCalendar[] | null>(null);
   const [mailAccounts, setMailAccounts] = useState<MailAccount[]>([]);
   const [detectBusy, setDetectBusy] = useState(false);
   const [detectMessage, setDetectMessage] = useState<string | null>(null);
-  const [llmDraft, setLlmDraft] = useState(llmConfig);
+  const [llmDraft, setLlmDraft] = useDraft(llmConfig, llmWithEdits);
   const [llmBusy, setLlmBusy] = useState(false);
   const [llmMessage, setLlmMessage] = useState<string | null>(null);
   // Model list of a local agent CLI preset (OpenCode / Claude Code).
@@ -690,7 +694,7 @@ export function Settings(): React.JSX.Element {
                 const cleared = { ...gitlabDraft, token: '' };
                 saveGitlabConfig(cleared)
                   .then(() => {
-                    setGitlabDraft(cleared);
+                    setGitlabDraft((d) => ({ ...d, token: '' }));
                     setGitlabMessage('Disconnected — the token was removed from this computer.');
                   })
                   .catch((e: unknown) => setGitlabMessage(e instanceof Error ? e.message : String(e)));

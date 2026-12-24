@@ -197,6 +197,9 @@ p.warn, div.warn { margin: var(--space-md) 0; }
 .navlink:hover { background: var(--pink); color: var(--on-brand); }
 .navlink.is-open { background: var(--pink); color: var(--on-brand); }
 .navlink.active { background: var(--selected); color: var(--on-selected); box-shadow: inset 0 calc(-1 * var(--edge-xs)) 0 var(--hot); }
+/* Inside the cell, clear of its lines: the bar cuts off what is around it. In the
+   colour of the cell's text, because Record is as hot as the usual ring. */
+.topbar :focus-visible { outline-color: currentColor; outline-offset: calc(-4px - var(--frame-w)); }
 .topbar-fill {
   flex: 1; min-width: var(--space-2xl); border-left: var(--frame-line); opacity: .35;
   background-image: radial-gradient(var(--frame) 1px, transparent 1.3px); background-size: 6px 6px;

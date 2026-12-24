@@ -320,6 +320,7 @@ export class FakeCore {
         return { deleted: true, agentCopyDeleted: this.deleteNote === null, note: this.deleteNote };
 
       case 'settings.get':
+        if (p.withState) return { values: this.settings, readable: true, message: null };
         return p.key === undefined ? this.settings : this.settings[String(p.key)];
       case 'settings.set':
         this.settings[String(p.key)] = p.value;

@@ -14,6 +14,7 @@
 
 import { db } from '../storage/database';
 import { encodeWav16 } from '../asr/wav';
+import { withEdits } from './edits';
 
 export interface RemoteAsrConfig {
   /** Use the server instead of the on-device engine for whole-file runs. */
@@ -41,7 +42,10 @@ export const DEFAULT_REMOTE_ASR_CONFIG: RemoteAsrConfig = {
 const REMOTE_ASR_CONFIG_KEY = 'remote-asr-config';
 
 export async function getRemoteAsrConfig(): Promise<RemoteAsrConfig> {
-  const stored = await db.kvGet<Partial<RemoteAsrConfig>>(REMOTE_ASR_CONFIG_KEY);
+  return configFrom(await db.kvGet<Partial<RemoteAsrConfig>>(REMOTE_ASR_CONFIG_KEY));
+}
+
+function configFrom(stored: Partial<RemoteAsrConfig> | undefined): RemoteAsrConfig {
   if (!stored) return { ...DEFAULT_REMOTE_ASR_CONFIG };
   return {
     enabled: stored.enabled === true,
@@ -52,8 +56,16 @@ export async function getRemoteAsrConfig(): Promise<RemoteAsrConfig> {
   };
 }
 
-export async function setRemoteAsrConfig(config: RemoteAsrConfig): Promise<void> {
-  await db.kvSet(REMOTE_ASR_CONFIG_KEY, config);
+/** The server form as it is after `saved` was read: what was typed since `shown` stays. */
+export function remoteAsrWithEdits(shown: RemoteAsrConfig, typed: RemoteAsrConfig, saved: RemoteAsrConfig): RemoteAsrConfig {
+  return withEdits(shown, typed, saved, { address: 'baseUrl', login: ['apiKey'], with: ['path', 'model'] });
+}
+
+/** `shown`: what the form started from; only what differs is saved. */
+export async function setRemoteAsrConfig(config: RemoteAsrConfig, shown: RemoteAsrConfig): Promise<RemoteAsrConfig> {
+  let next = config;
+  await db.kvUpdate<Partial<RemoteAsrConfig>>(REMOTE_ASR_CONFIG_KEY, (saved) => (next = remoteAsrWithEdits(shown, config, configFrom(saved))));
+  return next;
 }
 
 /** Full endpoint URL, e.g. https://chat.example.com/api/v1/audio/transcriptions */

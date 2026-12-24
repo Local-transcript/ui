@@ -172,7 +172,7 @@ export const CORE_ROUTES: Record<string, Route> = {
   native_recording_list: call('recordings.list'),
   native_recording_read: (a) => coreCallRaw('recordings.read', { meetingId: a?.meetingId, track: a?.track ?? '' }),
   native_recording_delete: call('recordings.delete'),
-  native_settings_load: () => coreCall('settings.get'),
+  native_settings_load: () => coreCall('settings.get', { withState: true }),
   // host work (the core does it while it records, window or not)
   native_audio_diag_start: async () => {
     // The core already logs while it records: keep that log, start one otherwise.

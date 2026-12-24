@@ -38,7 +38,7 @@ function changed(): void {
   listeners.forEach((l) => l());
 }
 watchSaved(changed);
-function write(key: string, value: string): void {
+function write(key: string, value: string | (() => string)): void {
   setPref(key, value);
   changed();
 }
@@ -84,7 +84,7 @@ export function recordingPrefs(): RecordingPrefs {
   return readJson('recording-prefs', RECORDING_DEFAULTS);
 }
 export function setRecordingPrefs(patch: Partial<RecordingPrefs>): void {
-  write('recording-prefs', JSON.stringify({ ...recordingPrefs(), ...patch }));
+  write('recording-prefs', () => JSON.stringify({ ...recordingPrefs(), ...patch }));
 }
 
 // ---- After recording -------------------------------------------------------
@@ -113,7 +113,7 @@ export function wrapPrefs(): WrapPrefs {
   return { ...v, steps: { ...WRAP_DEFAULTS.steps, ...v.steps } };
 }
 export function setWrapPrefs(patch: Partial<WrapPrefs>): void {
-  write('wrapup-prefs', JSON.stringify({ ...wrapPrefs(), ...patch }));
+  write('wrapup-prefs', () => JSON.stringify({ ...wrapPrefs(), ...patch }));
 }
 export function enabledWrapSteps(p: WrapPrefs = wrapPrefs()): WrapStepId[] {
   return ['transcribe', ...(['summary', 'gitlab', 'calendar', 'export'] as const).filter((s) => p.steps[s])];
@@ -136,7 +136,7 @@ export function exportPrefs(): ExportPrefs {
   return { ...v, formats: { ...EXPORT_DEFAULTS.formats, ...v.formats } };
 }
 export function setExportPrefs(patch: Partial<ExportPrefs>): void {
-  write('export-prefs', JSON.stringify({ ...exportPrefs(), ...patch }));
+  write('export-prefs', () => JSON.stringify({ ...exportPrefs(), ...patch }));
 }
 
 /** "{date}-{title}" → "2026-10-21-q4-roadmap-sync" (safe for every file system). */
@@ -226,7 +226,7 @@ export function calendarPrefs(): CalendarPrefs {
   return readJson('calendar-prefs', CALENDAR_DEFAULTS);
 }
 export function setCalendarPrefs(patch: Partial<CalendarPrefs>): void {
-  write('calendar-prefs', JSON.stringify({ ...calendarPrefs(), ...patch }));
+  write('calendar-prefs', () => JSON.stringify({ ...calendarPrefs(), ...patch }));
 }
 
 /** Re-render when any preference changes. */

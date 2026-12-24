@@ -4,7 +4,7 @@
  * (last 30 days, at most 300 entries). Nothing here is ever sent anywhere.
  */
 import { isCoreApp, within } from './core';
-import { reloadNativeSetting, setNativeSetting } from './native-settings';
+import { changeNativeSetting, reloadNativeSetting } from './native-settings';
 import { getPref, setPref, setPrefQuietly } from './prefs';
 
 export interface NetworkEntry {
@@ -50,11 +50,11 @@ const ADD_MS = 5_000; // a lost call must not hold up the next entries
 export function logNetwork(urlOrHost: string, why: string, sent: string, now = Date.now()): void {
   const entry: NetworkEntry = { at: now, host: hostOf(urlOrHost), why, sent };
   const list = (): string => JSON.stringify([entry, ...networkLog(now)].slice(0, MAX));
-  if (!isCoreApp()) return setPrefQuietly(PREF, list());
+  if (!isCoreApp()) return setPrefQuietly(PREF, list);
   // Start from the core's list, not from an old copy.
   adding = adding
     .then(() => within(ADD_MS, refreshNetworkLog()).catch(() => undefined))
-    .then(() => within(ADD_MS, setNativeSetting(PREF, list())))
+    .then(() => within(ADD_MS, changeNativeSetting(PREF, list)))
     .catch(() => undefined);
 }
 

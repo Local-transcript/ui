@@ -35,6 +35,7 @@ import { deleteRecording, estimateStorage, isStorageLow, listChunkNames, listTra
 import { trackSpeakerLabel } from '../domain/meeting';
 import { invokeDesktop, isDesktopApp } from '../platform/desktop';
 import { getPref, setPref } from '../platform/prefs';
+import { nativeSettingsTrusted, watchNativeSettings } from '../platform/native-settings';
 import { ownSave } from '../platform/save-refusal';
 import { UPDATES_ENABLED,
   checkForUpdate,
@@ -621,18 +622,24 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     await refreshNativeStatus();
   }, [refreshNativeStatus]);
 
-  // Native model + language selection.
+  // What is saved: read at the start, and again when an unreadable settings file can be read.
   useEffect(() => {
-    void getModelMeta().then(setModelMetaState).catch(() => undefined);
-    void getTranscriptionLanguage()
-      .then((stored) => {
-        if (!languageChosenRef.current) setLanguageState(stored);
-      })
-      .catch(() => undefined);
-    void getGitlabConfig().then(setGitlabConfigState).catch(() => undefined);
-    void getCalendarConfig().then(setCalendarConfigState).catch(() => undefined);
-    void getLlmConfig().then(setLlmConfigState).catch(() => undefined);
-    void getRemoteAsrConfig().then(setRemoteAsrConfigState).catch(() => undefined);
+    const show = (again: boolean) => {
+      void getModelMeta()
+        .then((stored) => setModelMetaState((now) => (again && now.state === 'downloading' ? now : stored)))
+        .catch(() => undefined);
+      void getTranscriptionLanguage()
+        .then((stored) => {
+          if (again || !languageChosenRef.current) setLanguageState(stored);
+        })
+        .catch(() => undefined);
+      void getGitlabConfig().then(setGitlabConfigState).catch(() => undefined);
+      void getCalendarConfig().then(setCalendarConfigState).catch(() => undefined);
+      void getLlmConfig().then(setLlmConfigState).catch(() => undefined);
+      void getRemoteAsrConfig().then(setRemoteAsrConfigState).catch(() => undefined);
+    };
+    show(false);
+    return watchNativeSettings(() => show(true));
   }, []);
 
   /** Where Meeting Detail's back link leads (the list the meeting was opened from). */
@@ -1008,9 +1015,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   };
 
   const saveGitlabConfig = useCallback(async (config: GitlabConfig) => {
-    await setGitlabConfig(config);
-    setGitlabConfigState(config);
-  }, []);
+    setGitlabConfigState(await setGitlabConfig(config, gitlabConfig));
+  }, [gitlabConfig]);
 
   const uploadToGitlab = useCallback(
     async (meetingId: string): Promise<GitlabUploadResult> => {
@@ -1160,19 +1166,16 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   );
 
   const saveLlmConfig = useCallback(async (config: LlmConfig) => {
-    await setLlmConfig(config);
-    setLlmConfigState(config);
-  }, []);
+    setLlmConfigState(await setLlmConfig(config, llmConfig));
+  }, [llmConfig]);
 
   const saveRemoteAsrConfig = useCallback(async (config: RemoteAsrConfig) => {
-    await setRemoteAsrConfig(config);
-    setRemoteAsrConfigState(config);
-  }, []);
+    setRemoteAsrConfigState(await setRemoteAsrConfig(config, remoteAsrConfig));
+  }, [remoteAsrConfig]);
 
   const saveCalendarConfig = useCallback(async (config: CalendarConfig) => {
-    await setCalendarConfig(config);
-    setCalendarConfigState(config);
-  }, []);
+    setCalendarConfigState(await setCalendarConfig(config, calendarConfig));
+  }, [calendarConfig]);
 
   const switchCalendarProvider = useCallback(async (provider: CalendarProvider) => {
     const store = await setActiveCalendarProvider(provider);
@@ -1743,7 +1746,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const next = reconcileModelMeta(modelMeta, installedModels);
     if (!next) return;
     setModelMetaState(next);
-    void setModelMeta(next).catch(() => undefined);
+    // Not from settings that may be old: this runs again once they are read.
+    if (nativeSettingsTrusted()) void setModelMeta(next).catch(() => undefined);
   }, [nativeStatus, installedModels, modelMeta]);
 
   transcribeRef.current = transcribe;

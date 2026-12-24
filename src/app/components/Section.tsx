@@ -11,22 +11,26 @@ import { getPref, setPref } from '../../platform/prefs';
 const PREF = 'collapsed-sections';
 const listeners = new Set<() => void>();
 let collapsed: ReadonlySet<string> | null = null;
+/** Opened or closed here, by id: kept over what is saved. */
+const changes = new Map<string, boolean>();
 
-function load(): ReadonlySet<string> {
-  if (collapsed) return collapsed;
+function read(): Set<string> {
+  let ids: unknown;
   try {
-    const raw = JSON.parse(getPref(PREF) ?? '[]') as unknown;
-    collapsed = new Set(Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : []);
+    ids = JSON.parse(getPref(PREF) ?? '[]');
   } catch {
-    collapsed = new Set();
+    // nothing usable saved
   }
-  return collapsed;
+  const set = new Set(Array.isArray(ids) ? ids.filter((v): v is string => typeof v === 'string') : []);
+  for (const [id, open] of changes) {
+    if (open) set.delete(id);
+    else set.add(id);
+  }
+  return set;
 }
 
-function save(next: Set<string>): void {
-  collapsed = next;
-  setPref(PREF, JSON.stringify([...next]));
-  listeners.forEach((l) => l());
+function load(): ReadonlySet<string> {
+  return (collapsed ??= read());
 }
 
 function subscribe(listener: () => void): () => void {
@@ -36,12 +40,12 @@ function subscribe(listener: () => void): () => void {
 
 /** Open or close sections by id. */
 export function setSectionsOpen(ids: string[], open: boolean): void {
-  const next = new Set(load());
-  for (const id of ids) {
-    if (open) next.delete(id);
-    else next.add(id);
-  }
-  save(next);
+  for (const id of ids) changes.set(id, open);
+  setPref(PREF, () => {
+    collapsed = read();
+    return JSON.stringify([...collapsed]);
+  });
+  listeners.forEach((l) => l());
 }
 
 /** Collapsed section ids (re-renders on change). */
@@ -52,6 +56,7 @@ export function useCollapsedSections(): ReadonlySet<string> {
 /** Forget the cached set (tests). */
 export function resetSectionsCache(): void {
   collapsed = null;
+  changes.clear();
 }
 
 export function Section({

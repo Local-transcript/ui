@@ -117,7 +117,7 @@ export async function changeAppearance(patch: Partial<Appearance>): Promise<void
   }
   if (!activeLook()) {
     const next = { ...loadAppearance(), ...patch };
-    saveAppearance(next);
+    saveAppearance(patch);
     applyLook(fromAppearance(next), true);
     refresh();
     return;

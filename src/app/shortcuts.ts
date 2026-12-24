@@ -44,7 +44,7 @@ export function shortcuts(): Record<ShortcutId, string> {
 }
 
 export function setShortcut(id: ShortcutId, binding: string): void {
-  setPref(PREF, JSON.stringify({ ...shortcuts(), [id]: binding }));
+  setPref(PREF, () => JSON.stringify({ ...shortcuts(), [id]: binding }));
   listeners.forEach((l) => l());
 }
 

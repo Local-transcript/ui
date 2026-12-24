@@ -76,7 +76,8 @@ below is written against the *roles* (`pink`, `hot`, …), not the hexes.
   `mark` highlights. Never text.
 - **Hot = the one accent.** At most one hot primary action per screen
   (**● Record**, **Stop & save**), plus the REC lamp, focus ring, slider thumbs
-  and the danger title bar. Text on hot is ink (Appearance flips it to white
+  and the danger title bar. In the top bar the focus ring is inside the cell, in
+  the colour of its text (Record is hot itself). Text on hot is ink (Appearance flips it to white
   when a darker accent would fail AA).
 - **Panel = tools.** Settings and Calendar heads are panel, not pink; so are
   table heads and action bars at the foot of a window.
