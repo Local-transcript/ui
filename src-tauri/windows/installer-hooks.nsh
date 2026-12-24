@@ -3,6 +3,10 @@
 ; it records or transcribes, change nothing and say so. Nothing is force-closed
 ; but the window, after asking. The MSI does the same in stop-core.js.
 ;
+; A setup.exe cannot update an .msi install: that one lives in Program Files for
+; all users, and taking it away from here needs admin rights, asks its own
+; questions and can fail halfway. So it refuses first and names the file to use.
+;
 ; Silent runs (/S) exit with code 10 when refused.
 
 !include LogicLib.nsh
@@ -10,7 +14,11 @@
 !define LT_BUSY "Local Transcribe is still recording or transcribing, so nothing was changed. Let it finish (or stop the recording), then run this again."
 !define LT_STUCK "Local Transcribe is still running in the background, so nothing was changed. Close any command window that uses it, or restart the computer, then run this again."
 !define LT_SILENT "Local Transcribe is not answering, so nothing was changed. Restart the computer, then run this again."
+!define LT_MSI "Local Transcribe on this computer was installed from an .msi file, so nothing was changed. To update it, download the new file ending in .msi from github.com/Local-transcript/ui/releases and run that one."
+!define LT_TWICE "Local Transcribe is installed twice on this computer, so nothing was changed. Restart the computer, remove both entries in Windows Settings, Apps (leave 'Delete the application data' unticked), then run this again."
+!define LT_OPEN "Another Local Transcribe installer is open, so nothing was changed. Close it, then run this again."
 
+Var LtOpen     ; mutex that says a setup is at work, see LtCheckSetup
 Var LtLtc      ; the ltc.exe that asks the service to stop
 Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
 
@@ -40,6 +48,39 @@ Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
   ${EndIf}
 !macroend
 
+; $R0 is left empty, or holds why this setup must not go on: another one is at
+; work, or an .msi installed the app. Installer only (FindWixInstall is the
+; template's).
+!macro LtCheckSetup
+  Push $0
+  Push $1
+  StrCpy $R0 ""
+  ${If} $LtOpen == ""
+    System::Call 'kernel32::CreateMutex(p 0, i 0, t "LocalTranscribeSetup") p .r0 ?e'
+    Pop $1
+    StrCpy $LtOpen $0
+    ${If} $1 = 183 ; it was there already
+      StrCpy $R0 "${LT_OPEN}"
+    ${Else}
+      ; For the uninstaller this setup may run.
+      System::Call 'kernel32::SetEnvironmentVariable(t "LT_SETUP_OPEN", t "1")'
+    ${EndIf}
+  ${EndIf}
+  ${If} $R0 == ""
+    Call FindWixInstall
+    ${If} $WixSearchResult != ""
+      ReadRegStr $0 SHCTX "${UNINSTKEY}" "UninstallString"
+      ${If} $0 == ""
+        StrCpy $R0 "${LT_MSI}"
+      ${Else}
+        StrCpy $R0 "${LT_TWICE}"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Pop $1
+  Pop $0
+!macroend
+
 ; Stops the service in $INSTDIR with $LtLtc. $R0 is left empty, or holds why it
 ; could not.
 !macro LtStopCore
@@ -67,18 +108,40 @@ Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
   ${ElseIf} $R2 = 1
     StrCpy $R0 "${LT_BUSY}"
   ${ElseIf} $R1 = 1
-    ; Up to 20 s for the service to save and exit, and for ltc.exe to be free.
-    StrCpy $R2 0
-    ${Do}
-      !insertmacro LtInUse "$INSTDIR\ltcd.exe" $R1
-      ${If} $R1 = 0
-        !insertmacro LtInUse "$INSTDIR\ltc.exe" $R1
+    ; An open window starts the service again, so waiting for it to end could
+    ; fail for nothing. Every caller closes the window next and calls this again.
+    !insertmacro LtInUse "$INSTDIR\${MAINBINARYNAME}.exe" $0
+    ${If} $0 = 0
+      ; Up to 20 s for the service to save and exit, and for ltc.exe to be free.
+      StrCpy $R2 0
+      ${Do}
+        !insertmacro LtInUse "$INSTDIR\ltcd.exe" $R1
+        ${If} $R1 = 0
+          !insertmacro LtInUse "$INSTDIR\ltc.exe" $R1
+        ${EndIf}
+        ${IfThen} $R1 = 0 ${|} ${ExitDo} ${|}
+        Sleep 200
+        IntOp $R2 $R2 + 1
+        ; A 0.2.0 service can miss a stop request: ask again every 5 s.
+        IntOp $0 $R2 % 25
+        ${If} $0 = 0
+          nsExec::ExecToStack /TIMEOUT=30000 '"$LtLtc" --no-start stop'
+          Pop $0
+          Pop $1
+          ${If} $0 == "timeout"
+            StrCpy $R0 "${LT_SILENT}"
+            ${ExitDo}
+          ${ElseIf} $0 = 1 ; it has started on something meanwhile
+            StrCpy $R0 "${LT_BUSY}"
+            ${ExitDo}
+          ${EndIf}
+        ${EndIf}
+      ${LoopUntil} $R2 > 100
+      ${If} $R1 = 1
+      ${AndIf} $R0 == ""
+        StrCpy $R0 "${LT_STUCK}"
       ${EndIf}
-      ${IfThen} $R1 = 0 ${|} ${ExitDo} ${|}
-      Sleep 200
-      IntOp $R2 $R2 + 1
-    ${LoopUntil} $R2 > 100
-    ${IfThen} $R1 = 1 ${|} StrCpy $R0 "${LT_STUCK}" ${|}
+    ${EndIf}
   ${EndIf}
   Pop $R2
   Pop $R1
@@ -88,10 +151,19 @@ Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
 
 ; Opens ltcd.exe so that others may delete it but not run it, until
 ; LtReleaseCore or until setup ends. $R0 says why when that is not possible.
+; Tries for 2 s: a virus scanner may have the file open for a moment.
 !macro LtHoldCore
   ${If} ${FileExists} "$INSTDIR\ltcd.exe"
-    System::Call 'kernel32::CreateFile(t "$INSTDIR\ltcd.exe", i 0xC0000000, i 4, p 0, i 3, i 0, p 0) p .s'
-    Pop $LtHeldCore
+    Push $0
+    StrCpy $0 0
+    ${Do}
+      System::Call 'kernel32::CreateFile(t "$INSTDIR\ltcd.exe", i 0xC0000000, i 4, p 0, i 3, i 0, p 0) p .s'
+      Pop $LtHeldCore
+      ${IfThen} $LtHeldCore <> -1 ${|} ${ExitDo} ${|}
+      Sleep 200
+      IntOp $0 $0 + 1
+    ${LoopUntil} $0 >= 10
+    Pop $0
     ${If} $LtHeldCore = -1
       StrCpy $LtHeldCore ""
       StrCpy $R0 "${LT_STUCK}"
@@ -146,6 +218,11 @@ Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
   FunctionEnd
 
   Function LtGuiInit
+    !insertmacro LtCheckSetup
+    ${If} $R0 != ""
+      !insertmacro LtSayAndStop
+      Quit
+    ${EndIf}
     !insertmacro LtFindLtc
     Call LtStopBeforeWizard
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
@@ -159,6 +236,15 @@ Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
+  ; A silent run has no window, so this is the first chance to refuse it. Setup
+  ; has only made its folder so far.
+  !insertmacro LtCheckSetup
+  ${If} $R0 != ""
+    SetOutPath $TEMP
+    RMDir "$INSTDIR" ; only when empty
+    !insertmacro LtSayAndStop
+    Abort "$R0"
+  ${EndIf}
   !insertmacro LtReleaseCore
   !insertmacro LtFindLtc
   !insertmacro LtStopCoreOrAbort
@@ -169,6 +255,21 @@ Var LtHeldCore ; handle that keeps ltcd.exe from being started, see LtHoldCore
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; Not while a setup holds the service file, unless that setup runs this.
+  Push $0
+  Push $1
+  ReadEnvStr $0 "LT_SETUP_OPEN"
+  ${If} $0 == ""
+    System::Call 'kernel32::OpenMutex(i 0x100000, i 0, t "LocalTranscribeSetup") p .r1'
+    ${If} $1 <> 0
+      System::Call 'kernel32::CloseHandle(p r1)'
+      StrCpy $R0 "${LT_OPEN}"
+      !insertmacro LtSayAndStop
+      Abort "$R0"
+    ${EndIf}
+  ${EndIf}
+  Pop $1
+  Pop $0
   StrCpy $LtLtc "$INSTDIR\ltc.exe"
   !insertmacro LtStopCoreOrAbort
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"

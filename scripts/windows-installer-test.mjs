@@ -418,6 +418,43 @@ async function oldWithWindow() {
   return { old: hashes(), data: await snapshot() };
 }
 
+/**
+ * The 0.2.0 service sometimes misses a stop request. Here its ltc.exe loses the
+ * first one for certain: a stand-in that says yes and does nothing, once.
+ */
+async function lostStopRequest(expected) {
+  await scenario('Silent update when the first stop request to the 0.2.0 core is lost', async () => {
+    const status = await freshOld();
+    const ltc = path.join(INSTALL, 'ltc.exe'), real = path.join(INSTALL, 'ltc-real.exe'), lost = path.join(TMP, 'stop-lost');
+    rmSync(lost, { force: true });
+    renameSync(ltc, real);
+    const source = `using System; using System.Diagnostics; using System.IO; class Ltc { static int Main(string[] a) {
+      if (!File.Exists(@"${lost}")) { File.WriteAllText(@"${lost}", ""); return 0; }
+      var p = Process.Start(new ProcessStartInfo(@"${real}", String.Join(" ", a)) { UseShellExecute = false });
+      p.WaitForExit(); return p.ExitCode; } }`;
+    ps(`Add-Type -OutputType ConsoleApplication -OutputAssembly '${ltc}' -TypeDefinition @'\n${source}\n'@`);
+    const r = kind === 'msi' ? await timed('msiexec.exe', ['/i', NEW, '/qn', '/norestart']) : await timed(NEW, ['/S']);
+    check('the stand-in lost a request', existsSync(lost));
+    check('the update goes through', r.code === 0, `exit ${r.code}`);
+    check('the old core was stopped', !pids().includes(status.pid));
+    check('every program is the new one', same(hashes(), expected), differing(hashes(), expected));
+  });
+}
+
+/** A second installer says that another one is open, not that the app is running. */
+async function setupOpenedTwice(expected) {
+  await scenario('A second setup.exe while the first is open', async () => {
+    await freshOld();
+    const start = { old: hashes() };
+    const first = wizard();
+    check('the first one reaches its first page', !!(await first.until(FIRST_PAGE)));
+    const second = await timed(NEW, ['/S']);
+    check('the second one is refused at once', second.code === 10 && second.seconds < 15, `exit ${second.code}, ${second.seconds} s`);
+    await first.finish();
+    await outcome(first, start, expected, 'new');
+  });
+}
+
 /** What "Delete the application data" deletes, ticked in the middle of an update. Records only. */
 async function tickDeleteAppData() {
   await scenario('Full wizard over 0.2.0, uninstalling first with "Delete the application data" ticked', async () => {
@@ -624,7 +661,8 @@ async function mixedUpdate(way, load, expected, oldPacked) {
   check('it is listed once, as 0.2.0', registered().length === 1 && registered()[0].version === '0.2.0', entries().join('; '));
   check('the old core was not stopped', pids().includes(status.pid));
   check('no file waits for a restart', pending().length === 0);
-  if (w) {
+  // Windows Installer shows no message with /passive.
+  if (w && way !== '/passive') {
     const said = w.said(/nothing was changed/i);
     check('a sentence says which file to use', !!said && /\.msi|setup\.exe/i.test(said), said);
     check('nothing is asked before the refusal', !w.said(/is running|OK to kill|already installed/i));
@@ -653,8 +691,8 @@ async function msiWindowOpen(expected) {
     const start = await oldWithWindow();
     const w = wizard();
     check('the wizard reaches its first page', !!(await w.until(FIRST_PAGE)));
-    rebootWanted = false;
     await drive(w);
+    check('the person is asked before the window is closed', !!w.said(/Choose OK to close it/i));
     await sleep(3000);
     note(`    restart: ${pending().join(' | ') || 'no file waits'}; app running: ${pids('local-transcribe.exe').length > 0}`);
     check('no file waits for a restart', pending().length === 0);
@@ -664,6 +702,18 @@ async function msiWindowOpen(expected) {
 
 async function msiWizard(expected) {
   await msiWindowOpen(expected);
+
+  await scenario('The person says no to closing the 0.2.0 window (msi)', async () => {
+    const start = await oldWithWindow();
+    const w = wizard();
+    const asked = await w.until(/Choose OK to close it/i, 'OK,Next,Install');
+    check('the msi asks before it closes the window', !!asked);
+    if (!asked) return;
+    await w.look('Cancel');
+    await w.finish('Finish,Close');
+    check('the window stays open', pids('local-transcribe.exe').length > 0);
+    await outcome(w, start, expected, 'old');
+  });
   await scenario('A transcription starts while the msi wizard is open', async () => {
     const status = await freshOld();
     const start = { old: hashes() };
@@ -744,6 +794,8 @@ async function neverAnswers(expected) {
 
 async function withWindows(expected) {
   await (kind === 'msi' ? msiWizard(expected) : setupWizard(expected));
+  if (kind === 'setup') await setupOpenedTwice(expected);
+  await lostStopRequest(expected);
   await neverAnswers(expected);
 }
 
