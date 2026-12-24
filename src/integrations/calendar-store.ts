@@ -4,6 +4,7 @@ import {
   type CalendarConfig,
   type CalendarProvider,
 } from './calendar';
+import { withEdits } from './edits';
 
 const KEY = 'calendar-config';
 
@@ -30,7 +31,10 @@ function isProvider(p: unknown): p is CalendarProvider {
 
 /** Load the store, migrating the legacy single-config shape. */
 export async function getCalendarStore(): Promise<CalendarStoreShape> {
-  const stored = await db.kvGet<unknown>(KEY);
+  return storeFrom(await db.kvGet<unknown>(KEY));
+}
+
+function storeFrom(stored: unknown): CalendarStoreShape {
   if (!stored) return defaultCalendarStore();
   let raw: unknown = stored;
   if (typeof raw === 'string') {
@@ -72,26 +76,46 @@ export async function getCalendarConfig(): Promise<CalendarConfig> {
   return store.configs[store.activeProvider];
 }
 
+/** Change the saved store: always the one saved now, so that no other account is lost. */
+async function changeStore(change: (store: CalendarStoreShape) => void): Promise<CalendarStoreShape> {
+  let store = defaultCalendarStore();
+  await db.kvUpdate<unknown>(KEY, (saved) => {
+    store = storeFrom(saved);
+    change(store);
+    return JSON.stringify(store);
+  });
+  return store;
+}
+
+/** The calendar form as it is after `saved` was read: what was typed since `shown` stays. */
+export function calendarWithEdits(shown: CalendarConfig, typed: CalendarConfig, saved: CalendarConfig): CalendarConfig {
+  // Each provider has a config of its own: what was typed for one is never mixed into another.
+  if (typed.provider !== saved.provider) return JSON.stringify(typed) === JSON.stringify(shown) ? saved : typed;
+  return withEdits(shown, typed, saved, {
+    kind: 'provider', address: 'serverUrl', login: ['username', 'password', 'token'], with: ['protocol', 'port', 'calendarUrl', 'useNtlm'],
+  });
+}
+
 /** Persist one provider's config (does not switch the active provider). */
 export async function saveProviderConfig(config: CalendarConfig): Promise<CalendarStoreShape> {
-  const store = await getCalendarStore();
-  store.configs[config.provider] = { ...config };
-  await db.kvSet(KEY, JSON.stringify(store));
-  return store;
+  return changeStore((store) => {
+    store.configs[config.provider] = { ...config };
+  });
 }
 
 /** Switch which provider the calendar view shows. */
 export async function setActiveCalendarProvider(provider: CalendarProvider): Promise<CalendarStoreShape> {
-  const store = await getCalendarStore();
-  store.activeProvider = provider;
-  await db.kvSet(KEY, JSON.stringify(store));
-  return store;
+  return changeStore((store) => {
+    store.activeProvider = provider;
+  });
 }
 
-/** Legacy helper: save one config and make it active. */
-export async function setCalendarConfig(config: CalendarConfig): Promise<void> {
-  const store = await getCalendarStore();
-  store.configs[config.provider] = { ...config };
-  store.activeProvider = config.provider;
-  await db.kvSet(KEY, JSON.stringify(store));
+/** Save one config and make it active. `shown`: what the form started from; only what differs is saved. */
+export async function setCalendarConfig(config: CalendarConfig, shown?: CalendarConfig): Promise<CalendarConfig> {
+  const { configs } = await changeStore((store) => {
+    const saved = store.configs[config.provider];
+    store.configs[config.provider] = shown ? calendarWithEdits(shown, config, saved) : { ...config };
+    store.activeProvider = config.provider;
+  });
+  return configs[config.provider];
 }

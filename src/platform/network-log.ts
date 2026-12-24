@@ -4,8 +4,8 @@
  * (last 30 days, at most 300 entries). Nothing here is ever sent anywhere.
  */
 import { isCoreApp, within } from './core';
-import { reloadNativeSetting, setNativeSetting } from './native-settings';
-import { getPref, setPref } from './prefs';
+import { changeNativeSetting, reloadNativeSetting } from './native-settings';
+import { getPref, savePref, setPref } from './prefs';
 
 export interface NetworkEntry {
   at: number;
@@ -42,22 +42,62 @@ export async function refreshNetworkLog(): Promise<void> {
   await reloadNativeSetting(PREF).catch(() => undefined);
 }
 
-/** On the core, new entries wait for each other: each one stores the whole list. */
-let adding: Promise<void> = Promise.resolve();
-const ADD_MS = 5_000; // a lost call must not hold up the next entries
+/** Longer than one lost save before it can hold it up. */
+const ADD_MS = 10_000;
+
+/** Resolves when the entry is saved. */
+function add(urlOrHost: string, why: string, sent: string, now: number): Promise<void> {
+  const entry: NetworkEntry = { at: now, host: hostOf(urlOrHost), why, sent };
+  const list = (): string => JSON.stringify([entry, ...networkLog(now)].slice(0, MAX));
+  if (!isCoreApp()) {
+    return savePref(PREF, list).then(() => {
+      // The browser's own storage does not tell when it is full or off.
+      if (!networkLog(now).some((e) => e.at === now && e.why === why)) throw new Error('not saved');
+    });
+  }
+  return within(ADD_MS, changeNativeSetting(PREF, list));
+}
 
 /** Record a connection; `urlOrHost` may be a full URL. Best-effort. */
 export function logNetwork(urlOrHost: string, why: string, sent: string, now = Date.now()): void {
-  const entry: NetworkEntry = { at: now, host: hostOf(urlOrHost), why, sent };
-  const list = (): string => JSON.stringify([entry, ...networkLog(now)].slice(0, MAX));
-  if (!isCoreApp()) return setPref(PREF, list());
-  // Start from the core's list, not from an old copy.
-  adding = adding
-    .then(() => within(ADD_MS, refreshNetworkLog()).catch(() => undefined))
-    .then(() => within(ADD_MS, setNativeSetting(PREF, list())))
-    .catch(() => undefined);
+  void add(urlOrHost, why, sent, now).catch(() => undefined);
 }
 
-export function clearNetworkLog(): void {
-  setPref(PREF, '[]');
+/** Word for word the core's sentence for its own requests. */
+export const NOT_NOTED =
+  'Nothing was sent, because it could not be noted in Network activity. Check that you are allowed to open and change your settings file, then try again.';
+
+/** The entry could not be saved, so the request must not be made. */
+export class NotNoted extends Error {
+  constructor() {
+    super(NOT_NOTED);
+  }
+}
+
+/** The same rule as in the core: only these names, whatever else the address holds. */
+export function onThisComputer(url: string): boolean {
+  try {
+    return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url.includes('://') ? url : `https://${url}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Before a request that carries meeting content: wait for its entry, or throw
+ * `NotNoted`. A server on this computer is used either way; false: no entry.
+ */
+export async function noteFirst(urlOrHost: string, why: string, sent: string, now = Date.now()): Promise<boolean> {
+  try {
+    await add(urlOrHost, why, sent, now);
+    return true;
+  } catch {
+    if (onThisComputer(urlOrHost)) return false;
+    throw new NotNoted();
+  }
+}
+
+/** False when it was refused. */
+export function clearNetworkLog(): Promise<boolean> {
+  return setPref(PREF, '[]');
 }

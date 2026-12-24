@@ -3,6 +3,7 @@ import { useApp } from '../store';
 import { CALENDAR_PROVIDERS, type CalendarProvider, type ServerEvent } from '../../integrations/calendar';
 import { readCachedMonth, writeCachedMonth } from '../../integrations/calendar-cache';
 import { isDesktopApp } from '../../platform/desktop';
+import { ownSave } from '../../platform/save-refusal';
 
 function dayKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -117,7 +118,7 @@ export function MonthView(): React.JSX.Element {
   };
 
   const switchProvider = (p: CalendarProvider) => {
-    void switchCalendarProvider(p).catch(() => undefined);
+    void ownSave(switchCalendarProvider(p));
   };
 
   const selectedMeetings = localByDay.get(selected) ?? [];

@@ -1,4 +1,4 @@
-import { loadNativeSettings, setNativeSetting } from '../platform/native-settings';
+import { changeNativeSetting, loadNativeSettings, moveToNativeSettings, setNativeSetting } from '../platform/native-settings';
 import { invokeDesktop } from '../platform/desktop';
 import { isCoreApp } from '../platform/core';
 
@@ -163,7 +163,7 @@ export const db = {
       if (key in settings) return (settings[key] ?? undefined) as T | undefined;
       // First run with the settings file: migrate the IndexedDB value once.
       const legacy = await idbKvGet<T>(key).catch(() => undefined);
-      if (legacy !== undefined) await setNativeSetting(key, legacy).catch(() => undefined);
+      if (legacy !== undefined) await moveToNativeSettings(key, legacy);
       return legacy;
     }
     return idbKvGet<T>(key);
@@ -172,6 +172,13 @@ export const db = {
     const settings = isSettingKey(key) ? await loadNativeSettings() : null;
     if (settings) return setNativeSetting(key, value);
     return db.put('kv', { key, value });
+  },
+  /** Save a value made from the one saved now, never from an old copy of it. */
+  async kvUpdate<T>(key: string, change: (saved: T | undefined) => T): Promise<void> {
+    const settings = isSettingKey(key) ? await loadNativeSettings() : null;
+    if (!settings) return db.put('kv', { key, value: change(await idbKvGet<T>(key)) });
+    return changeNativeSetting(key, async (now) =>
+      change((key in now ? (now[key] ?? undefined) : await idbKvGet<T>(key).catch(() => undefined)) as T | undefined));
   },
   async kvDelete(key: string): Promise<void> {
     const settings = isSettingKey(key) ? await loadNativeSettings() : null;

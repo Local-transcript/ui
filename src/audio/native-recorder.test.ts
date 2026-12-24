@@ -107,6 +107,26 @@ describe('NativeRecorder', () => {
     expect(rec.getState()).toBe('IDLE');
   });
 
+  it('gives the levels of the core (dBFS) as 0..1; silence, missing and unknown values are 0', async () => {
+    const shell = installShell();
+    const rec = new NativeRecorder();
+    await rec.start({ meetingId: 'm1', mode: 'dual', startedAt: 1 });
+    const after = async (levels: unknown) => {
+      shell.setStatus({ levels });
+      await vi.advanceTimersByTimeAsync(600);
+      return rec.levels();
+    };
+    const [half, tenth] = (await after([-6.0206, -20])) as [number, number];
+    expect(half).toBeCloseTo(0.5, 4);
+    expect(tenth).toBeCloseTo(0.1, 10);
+    expect(await after([0, 3])).toEqual([1, 1]);
+    expect(await after([-120, -Infinity])).toEqual([0, 0]);
+    expect(await after([NaN, Infinity])).toEqual([0, 0]);
+    expect(await after([null, '-6'])).toEqual([0, 0]);
+    await after([-6]);
+    expect(await after(undefined)).toEqual([]);
+  });
+
   it('feeds live transcription with 16 kHz floats', async () => {
     installShell();
     const rec = new NativeRecorder();

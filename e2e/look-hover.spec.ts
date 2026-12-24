@@ -2,23 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { STANDARD_LOOK, type Look } from '../src/app/look';
 import { nav } from './chat-page';
 import type { FakeCore } from './fake-core';
-import { SCREENS, WIDTHS, lookCore, show, type Screen } from './look-screens';
+import { QUIET, SCREENS, WIDTHS, lookCore, show, type Screen } from './look-screens';
 
-/**
- * A look like the one a real agent made: white brand on a near-black page. Grey
- * that reads well on the page does not read on the brand colour, so a small text
- * that keeps its own colour under the mouse shows up here at once.
- */
-const QUIET: Look = {
-  ...STANDARD_LOOK, base: 'dark', caps: false, corners: 14, dots: false, frame: 1, spacing: 1.1,
-  fonts: { text: 'system', titles: 'system' }, shadow: { kind: 'none', depth: 0, color: '#000000' },
-  colors: {
-    accent: '#e6e6e6', bar: '#0a0a0a', barMark: '#ffffff', brand: '#ffffff', button: '#f2f2f2', dots: '#3a3a3a', dotsQuiet: '#222222',
-    faint: '#8c8c8c', field: '#171717', fieldLine: '#333333', line: '#262626', link: '#9ecbff', muted: '#a3a3a3', onAccent: '#0a0a0a',
-    onBar: '#ededed', onBarSoft: '#a3a3a3', onBrand: '#0a0a0a', onButton: '#0a0a0a', onSelected: '#ffffff', page: '#0a0a0a', panel: '#1a1a1a',
-    rule: '#1f1f1f', selected: '#262626', surface: '#141414', text: '#ededed', wash: '#121212',
-  },
-};
 /** Colours do not depend on the width, so Standard is measured at one. */
 const LOOKS: [string, Look, typeof WIDTHS][] = [['white brand', QUIET, WIDTHS], ['Standard', STANDARD_LOOK, WIDTHS.slice(0, 1)]];
 

@@ -27,6 +27,7 @@ import { IssuesStep } from '../components/wrap/IssuesStep.tsx';
 import { EventsStep } from '../components/wrap/EventsStep.tsx';
 import { ExportStep } from '../components/wrap/ExportStep.tsx';
 import { getPref, setPref } from '../../platform/prefs';
+import { ownSave } from '../../platform/save-refusal';
 import { diarizeStatus } from '../../platform/system';
 import { isTypingTarget, matches } from '../shortcuts';
 import { useShortcuts } from '../App.tsx';
@@ -550,7 +551,7 @@ function TranscriptTab({
                   <option>{remote}</option>
                 </select>
               ) : installedModels.length > 0 ? (
-                <select className="input" aria-label="Speech model for this transcription" value={modelMeta.modelId} onChange={(e) => void selectModel(e.target.value)}>
+                <select className="input" aria-label="Speech model for this transcription" value={modelMeta.modelId} onChange={(e) => void ownSave(selectModel(e.target.value))}>
                   {installedModels.map((opt) => (
                     <option key={opt.id} value={opt.id}>
                       {opt.label}

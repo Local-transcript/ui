@@ -141,6 +141,6 @@ export function loadAppearance(): Appearance {
   }
 }
 
-export function saveAppearance(a: Appearance): void {
-  setPref(PREF, JSON.stringify(a));
+export function saveAppearance(patch: Partial<Appearance>): void {
+  setPref(PREF, () => JSON.stringify({ ...loadAppearance(), ...patch }));
 }
