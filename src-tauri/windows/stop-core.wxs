@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <Binary Id="LtStopCoreScript" SourceFile="$(sys.SOURCEFILEDIR)stop-core.js" />
+    <CustomAction Id="LtStopCore" BinaryKey="LtStopCoreScript" JScriptCall="LtStopCore" Execute="immediate" Return="check" />
+    <InstallExecuteSequence>
+      <!-- Not while a newer package removes this one: that package runs its own. -->
+      <Custom Action="LtStopCore" Before="InstallValidate">NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+    <!-- Referenced from tauri.core.conf.json so that the fragment is linked in. -->
+    <ComponentGroup Id="LtStopCore" />
+  </Fragment>
+</Wix>

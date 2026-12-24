@@ -1,0 +1,48 @@
+name: Windows installer tests
+
+# Called by release.yml with the packages that run just built: clean install,
+# update over 0.2.0 (core idle and busy), uninstall, and a PC without the Visual
+# C++ runtime.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.kind }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: setup, arch: x64, runner: windows-latest, suffix: '-setup.exe' }
+          - { kind: msi, arch: x64, runner: windows-latest, suffix: '.msi' }
+          - { kind: setup, arch: arm64, runner: windows-11-arm, suffix: '-setup.exe' }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: release-windows-${{ matrix.arch }}
+          path: new
+      - name: Get 0.2.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.suffix }}' -D old
+      - name: Install, update, uninstall
+        shell: bash
+        run: |
+          new=$(ls new/*_windows_${{ matrix.arch }}${{ matrix.suffix }})
+          node scripts/windows-installer-test.mjs ${{ matrix.kind }} \
+            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.suffix }})" \
+            "$(cygpath -w "$new")"
+      - name: Installer logs
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: installer-logs-${{ matrix.kind }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/wit-${{ matrix.kind }}/*.log
+          if-no-files-found: ignore
