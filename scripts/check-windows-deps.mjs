@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 const WINDOWS = new Set(`advapi32 avrt bcrypt bcryptprimitives cfgmgr32 combase comctl32 comdlg32 crypt32 cryptbase d2d1 d3d11 d3d12
   dbghelp dcomp dwmapi dwrite dxgi gdi32 gdiplus hid imm32 iphlpapi kernel32 kernelbase mf mfplat mfreadwrite mmdevapi msimg32 msvcrt
   ncrypt netapi32 normaliz ntdll ole32 oleacc oleaut32 opengl32 powrprof propsys psapi rpcrt4 rstrtmgr secur32 setupapi shcore shell32
-  shlwapi urlmon user32 userenv uxtheme version winhttp wininet winmm winspool.drv wintrust wldap32 ws2_32 wtsapi32`
+  shlwapi urlmon user32 userenv uxtheme version winhttp wininet winmm winspool.drv wintrust wldap32 ws2_32 wsock32 wtsapi32`
   .split(/\s+/).map((n) => (n.includes('.') ? n : `${n}.dll`)));
 
 /** `api-ms-win-*` and `ext-ms-*` are names Windows resolves itself (the C runtime ones are its Universal CRT). */
