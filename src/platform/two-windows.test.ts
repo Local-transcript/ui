@@ -86,6 +86,7 @@ it('saves a quick series one by one, each after a reading, and shows every value
   }
   a.setExportPrefs({ formats: { json: true } });
   a.setExportPrefs({ formats: { txt: true } });
+  await vi.waitFor(() => expect(calls).toHaveLength(12)); // six saves can take longer than settle() on a slow computer
   await settle();
   expect(calls).toEqual(Array.from({ length: 6 }, () => ['read', 'set export-prefs']).flat());
   expect(inFile('export-prefs')).toMatchObject({ fileName: 'week', formats: { md: true, json: true, txt: true } });

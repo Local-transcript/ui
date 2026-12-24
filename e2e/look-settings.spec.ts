@@ -189,7 +189,7 @@ for (const [name, copy, dark] of [
     // The core's look wins as soon as it is there, and is kept for the next start.
     answer();
     await expect(html).toHaveCSS('color-scheme', 'dark');
-    await expect(page.locator('#root > *').first()).toBeVisible();
+    await expect(page.locator('.topbar')).toBeVisible();
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('look-copy')!) as unknown)).toEqual(NIGHT_LOOK);
   });
 }

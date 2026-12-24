@@ -134,7 +134,7 @@ for (const [width, height] of [[1280, 800], [1000, 720], [800, 720], [375, 720],
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
       expect(box.y + box.height).toBeLessThanOrEqual(height);
-      expect(box.height).toBeLessThan(160); // not squeezed into a narrow strip
+      expect(box.height).toBeLessThan(180); // not squeezed into a narrow strip (160 with the wider fonts of GitHub's Ubuntu)
       return box;
     };
     await fits();

@@ -9,6 +9,7 @@ offline after that.
 ### New in 0.3.1
 
 - **Updates take full effect.** After an update the new background service takes over by itself, as soon as nothing is recording, transcribing or being written. Before, the old one kept running until you restarted the computer.
+- **A clear start.** If the background service needs a moment, for example after an update, the app says so and opens by itself. If the service never answers, you get a message and **Try again**, instead of an app that seems to have lost your settings.
 - **Your logins and settings are safer.** Two open windows no longer remove each other's calendar logins, GitLab token or colours. If the settings file can't be read, the app says so and saves nothing over it.
 - **Nothing leaves without a note.** Calendar, GitLab and summary requests, and audio for your own transcription server, are sent only after they are written down in Network activity. Passwords inside an address are no longer shown there.
 - **Fixed:** the level bars move while you record, the Record button is whole in narrow windows, a meeting no longer stays on "processing" after you stop it, and a calendar invitation is not sent twice when the connection drops.
