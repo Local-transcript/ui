@@ -684,6 +684,17 @@ mod live {
         panic!("no {wanted}, only {seen:?}");
     }
 
+    /// The events one window collects until it has every followed type.
+    async fn all_events(state: &CoreState) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..150 {
+            seen.extend(std::mem::take(&mut *state.events.lock().await).iter().map(|e| e["type"].as_str().unwrap_or_default().to_string()));
+            if followed().iter().all(|kind| seen.iter().any(|s| s == kind)) { return seen; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("only {seen:?}");
+    }
+
     /// Two windows on one core: a change made in the first reaches the second.
     /// `CLAUDE_BIN` must be the core's `fake_agent`.
     #[tokio::test]
@@ -703,18 +714,24 @@ mod live {
         // A look change, then more switches than the queue ever held, while the page is not reading.
         first.call("look.use", serde_json::json!({ "id": "night" }), None).await.unwrap();
         for n in 0..150 { switch(n % 2 == 0).await.unwrap(); }
-        let seen = next_events(&second, "agent.state").await;
-        assert!(seen.iter().any(|kind| kind == "look.changed"), "{seen:?}");
+        let seen = next_events(&second, "look.changed").await;
         assert!(seen.len() <= followed().len() + 1, "{seen:?}");
 
-        // The core is replaced: everything is read again.
+        // The core is replaced: everything is read again. Nothing from before counts.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        second.events.lock().await.clear();
         first.call("core.shutdown", Value::Null, None).await.unwrap();
         for _ in 0..50 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if first.call("core.hello", Value::Null, None).await.is_ok() { break; }
         }
-        let mut again = next_events(&second, "agent.state").await;
-        again.extend(std::mem::take(&mut *second.events.lock().await).iter().map(|e| e["type"].as_str().unwrap().to_string()));
-        for kind in followed() { assert!(again.iter().any(|a| a == kind), "{kind} not in {again:?}"); }
+        // Only a call starts the next core, and the window finds it a second later.
+        let calls = async {
+            loop {
+                let _ = first.call("core.hello", Value::Null, None).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        tokio::select! { _ = calls => {}, _ = all_events(&second) => {} }
     }
 }
