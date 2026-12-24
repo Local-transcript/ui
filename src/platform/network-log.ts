@@ -42,9 +42,8 @@ export async function refreshNetworkLog(): Promise<void> {
   await reloadNativeSetting(PREF).catch(() => undefined);
 }
 
-/** On the core, new entries wait for each other: each one stores the whole list. */
-let adding: Promise<void> = Promise.resolve();
-const ADD_MS = 5_000; // a lost call must not hold up the next entries
+/** Longer than one lost save before it can hold it up. */
+const ADD_MS = 10_000;
 
 /** Resolves when the entry is saved. */
 function add(urlOrHost: string, why: string, sent: string, now: number): Promise<void> {
@@ -56,12 +55,7 @@ function add(urlOrHost: string, why: string, sent: string, now: number): Promise
       if (!networkLog(now).some((e) => e.at === now && e.why === why)) throw new Error('not saved');
     });
   }
-  // Start from the core's list, not from an old copy.
-  const added = adding
-    .then(() => within(ADD_MS, refreshNetworkLog()).catch(() => undefined))
-    .then(() => within(ADD_MS, changeNativeSetting(PREF, list)));
-  adding = added.catch(() => undefined);
-  return added;
+  return within(ADD_MS, changeNativeSetting(PREF, list));
 }
 
 /** Record a connection; `urlOrHost` may be a full URL. Best-effort. */

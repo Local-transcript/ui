@@ -11,7 +11,7 @@ import { getPref, setPref } from '../../platform/prefs';
 const PREF = 'collapsed-sections';
 const listeners = new Set<() => void>();
 let collapsed: ReadonlySet<string> | null = null;
-/** Opened or closed here, by id: kept over what is saved. */
+/** Opened or closed here and not saved yet, by id: kept over what is saved. */
 const changes = new Map<string, boolean>();
 
 function read(): Set<string> {
@@ -41,9 +41,13 @@ function subscribe(listener: () => void): () => void {
 /** Open or close sections by id. */
 export function setSectionsOpen(ids: string[], open: boolean): void {
   for (const id of ids) changes.set(id, open);
-  setPref(PREF, () => {
-    collapsed = read();
-    return JSON.stringify([...collapsed]);
+  void setPref(PREF, () => {
+    const next = read();
+    for (const id of ids) next[open ? 'delete' : 'add'](id);
+    collapsed = next;
+    return JSON.stringify([...next]);
+  }).then((saved) => {
+    if (saved) for (const id of ids) if (changes.get(id) === open) changes.delete(id);
   });
   listeners.forEach((l) => l());
 }

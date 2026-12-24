@@ -7,17 +7,27 @@
 import { changeNativeSetting, moveToNativeSettings, nativeSettingsSnapshot, watchNativeSettings } from './native-settings';
 import { ownSave } from './save-refusal';
 
-/** Values on their way to the settings file: shown until it takes or refuses them. */
-const saving = new Map<string, { value: string; made: boolean }>();
+/** Values on their way to the settings file, in order: shown until it takes or refuses them. */
+interface Saving {
+  key: string;
+  make: () => string;
+  value: string;
+}
+let saving: Saving[] = [];
 const watchers = new Set<() => void>();
 
-/** How often the settings were read again: a value made from the ones before that is made again. */
-let readings = 0;
+/** Make the waiting values again, each from the ones before it: what they were made from has changed. */
+function makeAgain(waiting: Saving[]): void {
+  saving = [];
+  for (const mine of waiting) {
+    mine.value = mine.make();
+    saving.push(mine);
+  }
+}
+
 watchNativeSettings(() => {
-  readings += 1;
-  for (const [key, mine] of saving) if (mine.made) saving.delete(key);
-  // After the waiting saves have made their values again, so that no old value flashes up.
-  setTimeout(() => watchers.forEach((changed) => changed()), 0);
+  makeAgain(saving);
+  watchers.forEach((changed) => changed());
 });
 
 /** Called when a save was accepted or refused or the file was read again, so when `getPref` may give another value. */
@@ -35,7 +45,7 @@ function readLocal(key: string): string | null {
 }
 
 export function getPref(key: string): string | null {
-  const next = saving.get(key);
+  const next = saving.filter((s) => s.key === key).at(-1);
   if (next) return next.value;
   const settings = nativeSettingsSnapshot();
   if (settings && key in settings) {
@@ -66,23 +76,22 @@ export function savePref(key: string, next: Next): Promise<void> {
     writeLocal(key, make());
     return Promise.resolve();
   }
-  const mine = { value: make(), made: typeof next === 'function' };
-  let made = readings;
-  saving.set(key, mine);
-  return changeNativeSetting(key, () => {
-    if (mine.made && made !== readings) {
-      made = readings;
-      mine.value = make();
-      saving.set(key, mine);
-    }
-    return mine.value;
-  })
-    // Only now: a refused value left here would show as saved, and be migrated later.
-    .then(() => writeLocal(key, mine.value))
-    .finally(() => {
-      if (saving.get(key) === mine) saving.delete(key);
-      watchers.forEach((changed) => changed());
-    });
+  const mine: Saving = { key, make, value: make() };
+  saving.push(mine);
+  const others = (): Saving[] => saving.filter((s) => s !== mine);
+  return changeNativeSetting(key, () => mine.value)
+    .then(
+      () => {
+        saving = others();
+        // Only now: a refused value left here would show as saved, and be migrated later.
+        writeLocal(key, mine.value);
+      },
+      (err: unknown) => {
+        makeAgain(others()); // without the refused change
+        throw err;
+      },
+    )
+    .finally(() => watchers.forEach((changed) => changed()));
 }
 
 /** Save a person's own choice. Refused: the app says so, and `getPref` gives the former value again. */

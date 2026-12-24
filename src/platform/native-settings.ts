@@ -9,9 +9,9 @@
  * desktop shell — or when the command is missing — `loadNativeSettings`
  * resolves `null` and callers fall back to IndexedDB/localStorage.
  *
- * The file itself can be unreadable for a while. What was read then (nothing,
- * or an older backup) is good enough to show, but nothing is saved from it or
- * moved into it: a save reads the file again first (`freshNativeSettings`).
+ * Another window of the app can change the file at any time, and the file can be
+ * unreadable for a while. So the values loaded here are only good enough to
+ * show: every save reads the file again first, one save after the other.
  */
 import { isCoreApp, within } from './core';
 import { invokeDesktop, isDesktopApp } from './desktop';
@@ -26,12 +26,16 @@ export interface SettingsAnswer {
 }
 
 const FRESH_MS = 10_000;
+const TURN_MS = 5_000;
 
 let cache: SettingsMap | null = null;
 /** False when `cache` may not be what the file holds. */
 let trusted = true;
 let loading: Promise<SettingsMap | null> | null = null;
-let refreshing: Promise<void> | null = null;
+/** Ends when the saves asked for so far are done. */
+let saves: Promise<unknown> = Promise.resolve();
+/** Old values waiting to be moved into the file: every reader asks for it again until it is there. */
+const moving = new Set<string>();
 /** Values the file took while a reading is on its way: they may be newer than its answer. */
 const readings = new Set<SettingsMap>();
 const watchers = new Set<() => void>();
@@ -87,27 +91,24 @@ export function nativeSettingsTrusted(): boolean {
   return trusted;
 }
 
-/** Called when the file could be read again and its values replaced the ones loaded before. */
+/** Called when a reading brought other values than the ones loaded before. */
 export function watchNativeSettings(changed: () => void): () => void {
   watchers.add(changed);
   return () => watchers.delete(changed);
 }
 
-/** Read the file again when the loaded values may be wrong; rejects, saying why, while it cannot be read. */
-export function freshNativeSettings(): Promise<void> {
-  if (trusted) return Promise.resolve();
-  refreshing ??= within(FRESH_MS, read()) // a lost call must not hold up every later save
-    .then((answer) => {
-      if (!answer) throw new Error('Desktop settings are unavailable');
-      if (!answer.readable) throw new Error(answer.message ?? 'Your settings file cannot be read, so nothing was saved.');
-      cache = answer.values;
-      trusted = true;
-      watchers.forEach((changed) => changed());
-    })
-    .finally(() => {
-      refreshing = null;
-    });
-  return refreshing;
+const differ = (a: SettingsMap, b: SettingsMap): boolean =>
+  Object.keys({ ...a, ...b }).some((key) => JSON.stringify(a[key] ?? null) !== JSON.stringify(b[key] ?? null));
+
+/** Read the file again; rejects, saying why, while it cannot be read. */
+async function freshNativeSettings(): Promise<void> {
+  const answer = await within(FRESH_MS, read());
+  if (!answer) throw new Error('Desktop settings are unavailable');
+  const other = !trusted || !cache || differ(cache, answer.values);
+  trusted = answer.readable;
+  if (!trusted) throw new Error(answer.message ?? 'Your settings file cannot be read, so nothing was saved.');
+  cache = answer.values;
+  if (other) watchers.forEach((changed) => changed());
 }
 
 async function store(key: string, value: unknown): Promise<void> {
@@ -121,11 +122,20 @@ async function store(key: string, value: unknown): Promise<void> {
   for (const map of [cache, ...readings]) if (map) map[key] = stored;
 }
 
+/** One save at a time, in the order asked: a value is made from what the save before it left. */
+function inTurn(save: () => Promise<void>): Promise<void> {
+  const mine = saves.then(save);
+  saves = saves.then(() => within(TURN_MS, mine)).catch(() => undefined); // a lost call must not hold up the next ones
+  return mine;
+}
+
 /** Store a value made from what the file holds: `make` runs once that is known. */
 export async function changeNativeSetting(key: string, make: (settings: SettingsMap) => unknown): Promise<void> {
   if (!(await loadNativeSettings())) throw new Error('Desktop settings are unavailable');
-  await freshNativeSettings();
-  await store(key, make(cache!));
+  await inTurn(async () => {
+    await freshNativeSettings();
+    await store(key, await make(cache!));
+  });
 }
 
 /**
@@ -138,7 +148,13 @@ export function setNativeSetting(key: string, value: unknown): Promise<void> {
 
 /** Move an old value of this browser into the file, unless the file has one or could not be read. Best-effort. */
 export async function moveToNativeSettings(key: string, value: unknown): Promise<void> {
-  if (cache && trusted && !(key in cache)) await store(key, value).catch(() => undefined);
+  if (!cache || !trusted || key in cache || moving.has(key)) return;
+  moving.add(key);
+  await inTurn(async () => {
+    await freshNativeSettings();
+    if (!(key in cache!)) await store(key, value);
+  }).catch(() => undefined);
+  moving.delete(key);
 }
 
 /** Read one value again that the core changes by itself (its network log). */
@@ -154,5 +170,6 @@ export function resetNativeSettingsCache(): void {
   cache = null;
   trusted = true;
   loading = null;
-  refreshing = null;
+  moving.clear();
+  saves = Promise.resolve();
 }

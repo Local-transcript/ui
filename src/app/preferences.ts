@@ -112,8 +112,12 @@ export function wrapPrefs(): WrapPrefs {
   const v = readJson('wrapup-prefs', WRAP_DEFAULTS);
   return { ...v, steps: { ...WRAP_DEFAULTS.steps, ...v.steps } };
 }
-export function setWrapPrefs(patch: Partial<WrapPrefs>): void {
-  write('wrapup-prefs', () => JSON.stringify({ ...wrapPrefs(), ...patch }));
+/** `steps`: only the ones that change. */
+export function setWrapPrefs({ steps, ...patch }: Partial<Omit<WrapPrefs, 'steps'>> & { steps?: Partial<WrapPrefs['steps']> }): void {
+  write('wrapup-prefs', () => {
+    const now = wrapPrefs();
+    return JSON.stringify({ ...now, ...patch, steps: { ...now.steps, ...steps } });
+  });
 }
 export function enabledWrapSteps(p: WrapPrefs = wrapPrefs()): WrapStepId[] {
   return ['transcribe', ...(['summary', 'gitlab', 'calendar', 'export'] as const).filter((s) => p.steps[s])];
@@ -135,8 +139,12 @@ export function exportPrefs(): ExportPrefs {
   const v = readJson('export-prefs', EXPORT_DEFAULTS);
   return { ...v, formats: { ...EXPORT_DEFAULTS.formats, ...v.formats } };
 }
-export function setExportPrefs(patch: Partial<ExportPrefs>): void {
-  write('export-prefs', () => JSON.stringify({ ...exportPrefs(), ...patch }));
+/** `formats`: only the ones that change. */
+export function setExportPrefs({ formats, ...patch }: Partial<Omit<ExportPrefs, 'formats'>> & { formats?: Partial<ExportPrefs['formats']> }): void {
+  write('export-prefs', () => {
+    const now = exportPrefs();
+    return JSON.stringify({ ...now, ...patch, formats: { ...now.formats, ...formats } });
+  });
 }
 
 /** "{date}-{title}" → "2026-10-21-q4-roadmap-sync" (safe for every file system). */

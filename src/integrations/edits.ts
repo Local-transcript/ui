@@ -4,6 +4,13 @@
  */
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** A group of choices inside a form (what a summary contains): each of them counts on its own. */
+const isGroup = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+function editedValue(shown: unknown, typed: unknown, saved: unknown): unknown {
+  if (!isGroup(shown) || !isGroup(typed) || !isGroup(saved)) return typed;
+  return { ...saved, ...Object.fromEntries(Object.entries(typed).filter(([k, v]) => !same(shown[k], v))) };
+}
+
 /** The fields of a form that say which account it is about. */
 export interface AccountFields<T> {
   /** The kind of server, when the form has a choice. */
@@ -27,6 +34,6 @@ export function withEdits<T extends object>(shown: T, typed: T, saved: T, accoun
   const touched = edited.includes(address) || (Boolean(typed[address]) && login.some((k) => edited.includes(k)));
   const other = (kind !== undefined && edited.includes(kind)) || (touched && !same(typed[address], saved[address]));
   const next = { ...saved };
-  for (const k of other ? [...edited, address, ...login, ...(account.with ?? [])] : edited) next[k] = typed[k];
+  for (const k of other ? [...edited, address, ...login, ...(account.with ?? [])] : edited) next[k] = editedValue(shown[k], typed[k], saved[k]) as T[typeof k];
   return next;
 }

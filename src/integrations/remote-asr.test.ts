@@ -211,6 +211,7 @@ describe('no audio without an entry in Network activity', () => {
     const fetchMock = answer();
     const here = { ...config, baseUrl: 'http://localhost:8080' };
     await (await clientFor(here)).testConnection();
+    await new Promise((r) => setTimeout(r, 2)); // an entry is told by its millisecond
     storageFull = true;
     await (await clientFor(here)).testConnection();
     expect(fetchMock.mock.calls.map(([, init]) => init?.redirect)).toEqual(['follow', 'error']);

@@ -172,20 +172,19 @@ it('a refused save makes the next one read again first, also what the app saves 
   await vi.waitFor(() => expect(JSON.parse(String(file['network-log']))).toHaveLength(2));
 });
 
-it('a value saved while the file is being read again is not lost', async () => {
+it('a save that takes very long holds up the next ones only for a while, and is not lost when they read', async () => {
+  vi.useFakeTimers();
   readable = true;
   await loadNativeSettings();
   let accept = (): void => undefined;
   before = (method) => (method === 'settings.set' ? new Promise((done) => (accept = done)) : undefined);
   const slow = setPref('slow', 'saved');
-  await settle();
-  readable = false;
-  before = () => undefined;
-  await setPref('theme', 'x');
-  readable = true;
+  const next = setPref('theme', 'y');
+  await vi.advanceTimersByTimeAsync(100);
   before = async (method) => { if (method === 'settings.get') { accept(); await settle(); } };
-  await setPref('theme', 'y');
-  expect([await slow, getPref('slow'), getPref('theme')]).toEqual([true, 'saved', 'y']);
+  await vi.advanceTimersByTimeAsync(5_000);
+  vi.useRealTimers();
+  expect([await slow, await next, getPref('slow'), getPref('theme')]).toEqual([true, true, 'saved', 'y']);
 });
 
 it('a GitLab login never goes to another server than it was typed or saved for', async () => {

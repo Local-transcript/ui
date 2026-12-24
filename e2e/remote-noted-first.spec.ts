@@ -300,3 +300,22 @@ test('while the entry is being saved nothing is sent, and Cancel stops it', asyn
   await start.click();
   await expect(transcript(page)).toContainText('Server heard part');
 });
+
+test('a request made by the core has its entry from the core alone: GitLab projects, a test summary', async ({ page }) => {
+  // Addresses that do not exist: the entry comes before the request.
+  await put('gitlab-config', { url: 'https://git.invalid', project: 'team/notes', token: 't' });
+  await put('llm-config', { enabled: true, preset: 'custom', baseUrl: 'https://llm.invalid/v1', apiKey: 'k', model: 'm', acknowledged: { custom: true } });
+  const { result } = await core.call('db.get', { store: 'meetings', key: 'm1' });
+  await core.call('db.put', { store: 'meetings', value: { ...(result as object), transcriptionStatus: 'completed' } });
+  const why = async (host: string) => (await core.networkLog()).filter((e) => e.host === host).map((e) => e.why);
+  await open(page, '/#/settings/integrations');
+  await page.getByRole('button', { name: 'Load my projects & groups' }).click();
+  await expect(page.locator('.warn[role=alert]').first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(300); // time for an entry that must not come
+  expect(await why('git.invalid')).toEqual(['Listed GitLab groups']);
+  await page.goto('/#/settings/summaries');
+  await page.getByRole('button', { name: 'Test on "Budget talk"' }).click();
+  await expect(page.getByLabel('Test summary')).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(300);
+  expect(await why('llm.invalid')).toHaveLength(1);
+});

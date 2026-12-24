@@ -34,7 +34,7 @@ it("keeps the entries the core added after the app started", async () => {
   expect(networkLog().map((e) => e.why)).toEqual(['Checked for updates', 'Chat 2', 'Chat']);
 });
 
-it('keeps both of two entries made at the same moment, also after a lost call', async () => {
+it('keeps both of two entries made at the same moment, and a lost call does not hold up the next ones', async () => {
   vi.useFakeTimers();
   try {
     const stored: Record<string, unknown> = {};
@@ -59,6 +59,7 @@ it('keeps both of two entries made at the same moment, also after a lost call', 
     await vi.advanceTimersByTimeAsync(20);
     expect((JSON.parse(String(stored['network-log'])) as { why: string }[]).map((e) => e.why)).toEqual(['2', '1']);
     lost = 1;
+    logNetwork('c.example', 'lost', '');
     logNetwork('c.example', '3', '');
     await vi.advanceTimersByTimeAsync(6_000);
     expect((JSON.parse(String(stored['network-log'])) as { why: string }[]).map((e) => e.why)).toEqual(['3', '2', '1']);

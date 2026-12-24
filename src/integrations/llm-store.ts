@@ -5,7 +5,7 @@
 
 import { db } from '../storage/database';
 import { withEdits } from './edits';
-import { DEFAULT_LLM_CONFIG, type LlmConfig, type LlmPreset } from './llm';
+import { DEFAULT_EXTRACT, DEFAULT_LLM_CONFIG, type LlmConfig, type LlmPreset } from './llm';
 
 const LLM_CONFIG_KEY = 'llm-config';
 
@@ -17,13 +17,14 @@ export async function getLlmConfig(): Promise<LlmConfig> {
 }
 
 function configFrom(stored: Partial<LlmConfig> | undefined): LlmConfig {
-  if (!stored) return { ...DEFAULT_LLM_CONFIG };
+  if (!stored) return { ...DEFAULT_LLM_CONFIG, extract: DEFAULT_EXTRACT };
   const preset = PRESETS.includes(stored.preset as LlmPreset)
     ? (stored.preset as LlmPreset)
     : DEFAULT_LLM_CONFIG.preset;
   return {
     // Keep every option (off, what to extract, language, instructions, …).
     ...stored,
+    extract: { ...DEFAULT_EXTRACT, ...stored.extract },
     preset,
     baseUrl: stored.baseUrl?.trim() || DEFAULT_LLM_CONFIG.baseUrl,
     completionsPath: stored.completionsPath?.trim() || DEFAULT_LLM_CONFIG.completionsPath,
