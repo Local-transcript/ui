@@ -1,0 +1,38 @@
+name: Windows update as it is today
+
+# One-off proof: what installing the drafted 0.3.0 over 0.2.0 does while the old
+# core runs. Removed once recorded.
+on:
+  push:
+    branches: [team/windows-installer]
+    paths: ['.github/workflows/windows-before.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  before:
+    name: ${{ matrix.kind }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: setup, suffix: '-setup.exe' }
+          - { kind: msi, suffix: '.msi' }
+    steps:
+      - uses: actions/checkout@v6
+      - name: Get 0.2.0 and the drafted 0.3.0
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_x64${{ matrix.suffix }}' -D old
+          gh run download 51604743148 -n release-windows-x64 -D new
+      - name: Update while the old core runs
+        shell: bash
+        run: |
+          node scripts/windows-installer-test.mjs ${{ matrix.kind }} \
+            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_x64${{ matrix.suffix }})" \
+            "$(cygpath -w new/LocalTranscriber_0.3.0_windows_x64${{ matrix.suffix }})" before
