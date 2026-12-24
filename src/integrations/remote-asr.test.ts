@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_REMOTE_ASR_CONFIG,
   RemoteAsrClient,
@@ -10,6 +10,7 @@ import {
   type RemoteAsrConfig,
 } from './remote-asr';
 import { RemoteASREngine } from '../asr/remote-engine';
+import { networkLog, NOT_NOTED, onThisComputer } from '../platform/network-log';
 
 const config: RemoteAsrConfig = {
   ...DEFAULT_REMOTE_ASR_CONFIG,
@@ -36,7 +37,23 @@ function build(parts: [string, number][]): Float32Array {
   return out;
 }
 
-afterEach(() => vi.restoreAllMocks());
+let storageFull: boolean;
+beforeEach(() => {
+  storageFull = false;
+  const kept = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (storageFull) throw new Error('QuotaExceededError');
+      kept.set(k, v);
+    },
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+const clientFor = (c: RemoteAsrConfig) => RemoteAsrClient.noted(c, 'Transcribed', 'Speech audio');
 
 describe('remote ASR config', () => {
   it('builds the Open WebUI endpoint from base URL + path', () => {
@@ -75,7 +92,7 @@ describe('parseTranscriptionReply', () => {
 describe('RemoteAsrClient', () => {
   it('posts the WAV as multipart "file" with the bearer key, model and language', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"text":"ok"}'));
-    const client = new RemoteAsrClient({ ...config, model: 'whisper-1' });
+    const client = await clientFor({ ...config, model: 'whisper-1' });
     expect(await client.transcribeWav(new Uint8Array([1, 2, 3]), 'de')).toBe('ok');
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe('https://chat.example.com/api/v1/audio/transcriptions');
@@ -91,7 +108,7 @@ describe('RemoteAsrClient', () => {
 
   it('never sends "auto" as a language, nor an empty model or key', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"text":""}'));
-    await new RemoteAsrClient({ ...config, apiKey: '' }).transcribeWav(new Uint8Array(4), 'auto');
+    await (await clientFor({ ...config, apiKey: '' })).transcribeWav(new Uint8Array(4), 'auto');
     const init = fetchMock.mock.calls[0]![1]!;
     expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
     const form = init.body as FormData;
@@ -101,11 +118,11 @@ describe('RemoteAsrClient', () => {
 
   it('turns HTTP and network failures into readable errors', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('Not authenticated', { status: 401 }));
-    await expect(new RemoteAsrClient(config).transcribeWav(new Uint8Array(4))).rejects.toThrow(
+    await expect((await clientFor(config)).transcribeWav(new Uint8Array(4))).rejects.toThrow(
       /401.*check the API key.*Not authenticated/,
     );
     vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    await expect(new RemoteAsrClient(config).transcribeWav(new Uint8Array(4))).rejects.toThrow(
+    await expect((await clientFor(config)).transcribeWav(new Uint8Array(4))).rejects.toThrow(
       /Could not reach the transcription server.*CORS/,
     );
   });
@@ -117,7 +134,7 @@ describe('RemoteASREngine', () => {
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
       .mockImplementation(async () => new Response(JSON.stringify({ text: `part ${++n}` })));
-    const engine = new RemoteASREngine(config);
+    const engine = new RemoteASREngine(await clientFor(config));
     await engine.initialize('ignored');
     const progress: number[] = [];
     const segments = await engine.transcribe(
@@ -137,14 +154,15 @@ describe('RemoteASREngine', () => {
 
   it('sends nothing for silence', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
-    const engine = new RemoteASREngine(config);
+    const engine = new RemoteASREngine(await clientFor(config));
     await engine.initialize('ignored');
     expect(await engine.transcribe(build([['_', 5]]), 'm1')).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('refuses to start without a usable server address', async () => {
-    await expect(new RemoteASREngine({ ...config, baseUrl: '' }).initialize('x')).rejects.toThrow(/server address/);
+    await expect(clientFor({ ...config, baseUrl: '' })).rejects.toThrow(/server address/);
+    expect(networkLog()).toEqual([]);
   });
 
   it('cancel aborts the uploads in flight', async () => {
@@ -154,10 +172,52 @@ describe('RemoteASREngine', () => {
           init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
         }),
     );
-    const engine = new RemoteASREngine(config);
+    const engine = new RemoteASREngine(await clientFor(config));
     await engine.initialize('x');
     const run = engine.transcribe(build([['s', 4], ['_', 3], ['s', 4]]), 'm1');
     setTimeout(() => engine.cancel(), 10);
     await expect(run).rejects.toThrow(/cancel/i);
+  });
+});
+
+describe('no audio without an entry in Network activity', () => {
+  const answer = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{"text":"ok"}'));
+
+  it('has the entry before the first request, and one for the whole run', async () => {
+    const before: number[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      before.push(networkLog().length);
+      return new Response('{"text":"ok"}');
+    });
+    const engine = new RemoteASREngine(await clientFor(config));
+    await engine.transcribe(build([['s', 20], ['_', 3], ['s', 20], ['_', 3], ['s', 20]]), 'm1');
+    expect(before.length).toBeGreaterThan(1);
+    expect(new Set(before)).toEqual(new Set([1]));
+    expect(networkLog()).toMatchObject([{ host: 'chat.example.com', why: 'Transcribed', sent: 'Speech audio' }]);
+  });
+
+  it('gives no client when the entry cannot be saved, and one when it can again', async () => {
+    const fetchMock = answer();
+    storageFull = true;
+    await expect(clientFor(config)).rejects.toThrow(NOT_NOTED);
+    expect(NOT_NOTED).not.toMatch(/cancel/i); // the transcription service takes that word for a click on Cancel
+    storageFull = false;
+    await (await clientFor(config)).testConnection();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(networkLog()).toHaveLength(1);
+  });
+
+  it('uses a server on this computer either way, but does not follow it elsewhere without an entry', async () => {
+    const fetchMock = answer();
+    const here = { ...config, baseUrl: 'http://localhost:8080' };
+    await (await clientFor(here)).testConnection();
+    storageFull = true;
+    await (await clientFor(here)).testConnection();
+    expect(fetchMock.mock.calls.map(([, init]) => init?.redirect)).toEqual(['follow', 'error']);
+  });
+
+  it('knows which servers are on this computer, as the core does', () => {
+    for (const here of ['localhost', 'localhost:8080/api', 'http://127.0.0.1:1/v1', 'https://[::1]:2']) expect(onThisComputer(here), here).toBe(true);
+    for (const away of ['cal.example', 'http://localhost.example', 'https://127.0.0.1@evil.example', '192.168.1.2', '']) expect(onThisComputer(away), away).toBe(false);
   });
 });

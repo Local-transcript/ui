@@ -36,7 +36,7 @@ import { trackSpeakerLabel } from '../domain/meeting';
 import { invokeDesktop, isDesktopApp } from '../platform/desktop';
 import { getPref, setPref } from '../platform/prefs';
 import { nativeSettingsTrusted, watchNativeSettings } from '../platform/native-settings';
-import { ownSave } from '../platform/save-refusal';
+import { dismissSaveRefusal, ownSave, saveRefusal, sayRefused } from '../platform/save-refusal';
 import { UPDATES_ENABLED,
   checkForUpdate,
   getAutoCheck,
@@ -87,8 +87,8 @@ import { getLlmConfig, setLlmConfig } from '../integrations/llm-store';
 import {
   DEFAULT_REMOTE_ASR_CONFIG,
   getRemoteAsrConfig,
+  RemoteAsrClient,
   remoteAsrActive,
-  remoteAsrEndpoint,
   remoteAsrLabel,
   setRemoteAsrConfig,
   type RemoteAsrConfig,
@@ -102,7 +102,7 @@ import { updateSegment } from '../storage/transcripts';
 import { detectSpeakers } from '../features/meetings/diarize';
 import { namedSegments } from '../domain/speakers';
 import { keepAwake } from '../platform/system';
-import { logNetwork } from '../platform/network-log';
+import { logNetwork, NOT_NOTED, NotNoted } from '../platform/network-log';
 import { coreCall, isCoreApp } from '../platform/core';
 import { recordingPrefs, wrapPrefs, keepAudio, calendarPrefs, useSaved } from './preferences';
 import { StopTrace, formatStopTrace, nextPaint } from '../domain/stop-trace';
@@ -1494,26 +1494,75 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     );
   }, []);
 
+  /** After a run: the meeting as it was saved, on the screen and in its folder. */
+  const showEnd = useCallback(
+    async (id: string, failure?: string) => {
+      // A run whose end could not be saved shows as failed all the same, so that Retry is there.
+      const ended = (m: Meeting): Meeting =>
+        failure && m.id === id && m.transcriptionStatus === 'processing' && !txService.isRunning(id)
+          ? { ...m, transcriptionStatus: 'failed', transcriptionError: failure }
+          : m;
+      try {
+        await refresh();
+        const m = await getMeeting(id);
+        // Only the meeting on screen: a background run must not replace
+        // another meeting the user opened meanwhile.
+        if (m) setDetailMeeting((d) => (detailIdRef.current === id ? m : d));
+        const segs = await getSegments(id);
+        setDetailSegments((cur) => (detailIdRef.current === id ? segs : cur));
+        void mirrorToDisk(m ?? null);
+      } catch {
+        // The meetings cannot be read now: what is on screen stays, and the reason of the run is the one to say.
+      }
+      setDetailMeeting((d) => d && ended(d));
+      setMeetings((all) => all.map(ended));
+    },
+    [refresh, txService, mirrorToDisk],
+  );
+
+  /** Meetings whose audio waits for its entry in Network activity; Cancel takes them out. */
+  const noting = useRef(new Set<string>());
+
   const transcribe = useCallback(
     async (id: string, modelId?: string) => {
       setTxProgress((p) => ({ ...p, [id]: 0 }));
       setTxStage((p) => ({ ...p, [id]: 'loading-model' }));
-      // Optimistic: flip the detail screen into the loader immediately.
-      // (The DB row is updated by the service, but detailMeeting state isn't.)
-      setDetailMeeting((d) =>
-        d && d.id === id ? { ...d, transcriptionStatus: 'processing' } : d,
-      );
+      let failure: string | undefined;
       try {
         // The transcription server, when on, replaces the local model (an
         // explicit model id — the first-run download — still runs locally).
-        if (!modelId && remoteAsrActive(remoteAsrConfig)) {
-          const config = remoteAsrConfig;
-          const title = (await getMeeting(id))?.title ?? 'a meeting';
-          logNetwork(remoteAsrEndpoint(config), `Transcribed "${title}" on the transcription server`, 'Speech audio (16 kHz WAV pieces, no silence)');
-          await txService.transcribe(id, remoteAsrLabel(config), () => new RemoteASREngine(config));
+        const config = !modelId && remoteAsrActive(remoteAsrConfig) ? remoteAsrConfig : null;
+        let client: RemoteAsrClient | undefined;
+        if (config) {
+          if (noting.current.has(id) || txService.isRunning(id)) return;
+          noting.current.add(id);
+          try {
+            const title = (await getMeeting(id).catch(() => undefined))?.title ?? 'a meeting';
+            client = await RemoteAsrClient.noted(config, `Transcribed "${title}" on the transcription server`, 'Speech audio (16 kHz WAV pieces, no silence)');
+          } catch (err) {
+            noting.current.delete(id);
+            if (!(err instanceof NotNoted)) throw err;
+            // The meeting stays as it was, so its button is there to try again.
+            sayRefused(err);
+            return;
+          }
+          if (saveRefusal() === NOT_NOTED) dismissSaveRefusal();
+          if (!noting.current.delete(id)) return; // cancelled meanwhile
+        }
+        // Optimistic: flip the detail screen into the loader immediately.
+        // (The DB row is updated by the service, but detailMeeting state isn't.)
+        setDetailMeeting((d) =>
+          d && d.id === id ? { ...d, transcriptionStatus: 'processing' } : d,
+        );
+        if (config && client) {
+          const engine = new RemoteASREngine(client);
+          await txService.transcribe(id, remoteAsrLabel(config), () => engine);
         } else {
           await txService.transcribe(id, modelId ?? modelMeta.modelId);
         }
+      } catch (err) {
+        failure = err instanceof Error ? err.message : String(err);
+        throw err;
       } finally {
         // Drop stale progress/stage so a later visit never shows a ghost loader.
         setTxProgress((p) => {
@@ -1526,17 +1575,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           delete next[id];
           return next;
         });
-        await refresh();
-        const m = await getMeeting(id);
-        // Only the meeting on screen: a background run must not replace
-        // another meeting the user opened meanwhile.
-        if (m) setDetailMeeting((d) => (detailIdRef.current === id ? m : d));
-        const segs = await getSegments(id);
-        setDetailSegments((cur) => (detailIdRef.current === id ? segs : cur));
-        void mirrorToDisk(m ?? null);
+        await showEnd(id, failure);
       }
     },
-    [modelMeta.modelId, remoteAsrConfig, refresh, txService, mirrorToDisk],
+    [modelMeta.modelId, remoteAsrConfig, showEnd, txService],
   );
 
   const renameMeeting = useCallback(
@@ -1568,6 +1610,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const cancelTranscription = useCallback(
     async (id: string) => {
+      noting.current.delete(id);
       const drain = liveDrainRef.current.get(id);
       if (drain) {
         drain.transcriber.cancel();

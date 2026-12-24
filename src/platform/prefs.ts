@@ -59,7 +59,8 @@ function writeLocal(key: string, value: string): void {
 /** A new value, or how to make it from the present one (a function that reads `getPref`). */
 type Next = string | (() => string);
 
-function save(key: string, next: Next): Promise<void> {
+/** Rejects when it was refused; nothing is said. */
+export function savePref(key: string, next: Next): Promise<void> {
   const make = typeof next === 'function' ? next : () => next;
   if (!nativeSettingsSnapshot()) {
     writeLocal(key, make());
@@ -86,10 +87,10 @@ function save(key: string, next: Next): Promise<void> {
 
 /** Save a person's own choice. Refused: the app says so, and `getPref` gives the former value again. */
 export function setPref(key: string, value: Next): Promise<boolean> {
-  return ownSave(save(key, value));
+  return ownSave(savePref(key, value));
 }
 
 /** Save something the app keeps by itself: a refusal stays silent. */
 export function setPrefQuietly(key: string, value: Next): void {
-  void save(key, value).catch(() => undefined);
+  void savePref(key, value).catch(() => undefined);
 }

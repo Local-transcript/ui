@@ -9,7 +9,6 @@ import {
   type RemoteAsrConfig,
 } from '../../integrations/remote-asr';
 import { useDraft } from '../use-draft';
-import { logNetwork } from '../../platform/network-log';
 
 /** Settings → Models: transcribe on the user's Open WebUI server instead of this computer. */
 export function RemoteTranscriptionSettings(): React.JSX.Element {
@@ -114,8 +113,8 @@ export function RemoteTranscriptionSettings(): React.JSX.Element {
           disabled={busy || problem !== null}
           onClick={() =>
             run(async () => {
-              logNetwork(remoteAsrEndpoint(draft), 'Tested the transcription server', '1 s of silence');
-              await new RemoteAsrClient(draft).testConnection();
+              const client = await RemoteAsrClient.noted(draft, 'Tested the transcription server', '1 s of silence');
+              await client.testConnection();
               return 'Transcription server answered.';
             })
           }

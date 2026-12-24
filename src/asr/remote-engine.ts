@@ -4,7 +4,7 @@ import { encodeWav16 } from './wav';
 import { preprocessForASR } from './preprocess';
 import { assembleChunk, planSpeechChunks } from './chunking';
 import type { TranscriptSegment } from '../domain/transcript';
-import { RemoteAsrClient, remoteAsrConfigProblem, type RemoteAsrConfig } from '../integrations/remote-asr';
+import type { RemoteAsrClient } from '../integrations/remote-asr';
 
 const SAMPLE_RATE = 16000;
 /** Requests in flight at once: keeps a GPU server busy without flooding it. */
@@ -21,13 +21,11 @@ export class RemoteASREngine implements ASREngine {
   private abort = new AbortController();
   private cancelled = false;
 
-  constructor(private config: RemoteAsrConfig) {}
+  constructor(private client: RemoteAsrClient) {}
 
   async initialize(_modelId: string, onProgress?: (ratio: number) => void): Promise<void> {
     this.cancelled = false;
     this.abort = new AbortController();
-    const problem = remoteAsrConfigProblem(this.config);
-    if (problem) throw new Error(`Transcription server: ${problem} (Settings → Models).`);
     onProgress?.(1);
   }
 
@@ -44,7 +42,6 @@ export class RemoteASREngine implements ASREngine {
     }
     const samples = pre.audio;
     const chunks = planSpeechChunks(samples, SAMPLE_RATE);
-    const client = new RemoteAsrClient(this.config);
     const texts: string[] = new Array<string>(chunks.length).fill('');
     const sizes = chunks.map((c) => c.parts.reduce((n, p) => n + p.end - p.start, 0));
     const total = sizes.reduce((a, b) => a + b, 0);
@@ -56,7 +53,7 @@ export class RemoteASREngine implements ASREngine {
         if (this.cancelled) throw new Error('Transcription cancelled');
         const i = next++;
         const wav = encodeWav16(assembleChunk(samples, chunks[i]!, SAMPLE_RATE), SAMPLE_RATE);
-        texts[i] = await client.transcribeWav(wav, options?.language, this.abort.signal);
+        texts[i] = await this.client.transcribeWav(wav, options?.language, this.abort.signal);
         done += sizes[i]!;
         onProgress?.(total > 0 ? done / total : 1);
       }
