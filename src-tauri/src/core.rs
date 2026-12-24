@@ -7,8 +7,8 @@
 //! (next to this executable), else `ltcd` on PATH.
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use ltc_protocol::client::{Client, ConnectError};
 use serde_json::Value;
@@ -45,14 +45,16 @@ impl Connection {
         tokio::select! {
             biased;
             answer = self.client.call_raw(method, params, binary) => answer.map_err(|e| e.message),
-            Ok(_) = ended.wait_for(|ended| *ended) => Err("The core closed the connection.".into()),
+            Ok(_) = ended.wait_for(|ended| *ended) => Err(MAYBE_SENT.into()),
         }
     }
 }
 
 #[derive(Default)]
 pub struct CoreState {
-    client: Mutex<Option<Connection>>,
+    client: Arc<Mutex<Option<Connection>>>,
+    /// Calls of this window that still wait for their answer.
+    waiting: Arc<AtomicUsize>,
     app: std::sync::OnceLock<tauri::AppHandle>,
     launch: tokio::sync::OnceCell<Launch>,
     events_started: AtomicBool,
@@ -234,7 +236,7 @@ fn windows_console() -> Option<(std::process::Stdio, std::process::Stdio, std::p
     Some((open("CONIN$", false)?.into(), open("CONOUT$", true)?.into(), open("CONOUT$", true)?.into()))
 }
 
-fn spawn_core(launch: &Launch) -> Result<(), String> {
+fn spawn_core(launch: &Launch) -> Result<std::process::Child, String> {
     let mut cmd = crate::proc::command(&launch.ltcd);
     if let Some(d) = &launch.diarize_dir {
         cmd.env("LT_DIARIZE_DIR", d);
@@ -252,64 +254,247 @@ fn spawn_core(launch: &Launch) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
     }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Could not start local-transcript-core ({}): {e}", launch.ltcd.display()))
+    cmd.spawn().map_err(|e| format!("{NOT_STARTED} ({}: {e})", launch.ltcd.display()))
 }
 
-async fn connect(launch: &Launch) -> Result<Client, String> {
-    let path = ltc_protocol::socket_path();
-    match Client::connect(&path).await {
-        Ok(c) => return replace_if_incompatible(c, launch).await,
-        Err(ConnectError::NotRunning(_)) => spawn_core(launch)?,
-        Err(e) => return Err(e.to_string()),
-    }
-    wait_for_core().await
+/// How long a new core may take to answer: a busy computer, or Windows looking
+/// through a program it has not run before.
+const START_WAIT: Duration = Duration::from_secs(30);
+/// How often an older core that could not be replaced is looked at again.
+const RETRY: Duration = Duration::from_secs(10);
+/// No summary runs longer in the core (Claude Code and OpenCode: 15 minutes).
+const SUMMARY_MS: i64 = 16 * 60 * 1000;
+const NOT_STARTED: &str = "The background part of Local Transcribe did not start. Close the app and open it again. If that does not help, install the app again.";
+
+fn version(text: &str) -> Option<[u64; 3]> {
+    let mut parts = text.split(['-', '+']).next()?.split('.').map(|p| p.parse().ok());
+    Some([parts.next()??, parts.next()??, parts.next()??])
 }
 
-async fn wait_for_core() -> Result<Client, String> {
+/// A version that is missing or cannot be read counts as older.
+fn older(running: Option<&str>, than: &str) -> bool {
+    running.and_then(version) < version(than)
+}
+
+/// The core that answers, started when none does. An older one is replaced when
+/// nothing runs in it; `true` says an older one is still there.
+async fn connect(launch: &Launch) -> Result<(Connection, bool), String> {
     let path = ltc_protocol::socket_path();
-    for _ in 0..50 {
+    let deadline = Instant::now() + START_WAIT;
+    let mut started: Option<(std::process::Child, Instant)> = None;
+    let mut starts = 0;
+    loop {
+        match Client::connect(&path).await {
+            Ok(client) => {
+                let core = Connection::new(client).await;
+                // No answer: it is on its way out. Look again.
+                if let Ok((hello, _)) = core.call("core.hello", Value::Null, None).await {
+                    if !older(hello["version"].as_str(), ltc_protocol::VERSION) {
+                        return Ok((core, false));
+                    }
+                    if quit_if_idle(&core, &hello, launch).await {
+                        gone(&core).await;
+                        (started, starts) = (None, 0);
+                    } else if core.call("core.hello", Value::Null, None).await.is_ok() {
+                        // Still there: another window did not take it either.
+                        return Ok((core, true));
+                    }
+                }
+            }
+            Err(ConnectError::NotRunning(_)) => {
+                // Start one; again only when that one ended (a second window's
+                // core was first, or the old one was still closing).
+                let start = match &mut started {
+                    None => true,
+                    Some((child, at)) => at.elapsed() > Duration::from_secs(1) && !matches!(child.try_wait(), Ok(None)),
+                };
+                if start {
+                    if starts == 3 {
+                        return Err(format!("{NOT_STARTED} ({})", launch.ltcd.display()));
+                    }
+                    started = Some((spawn_core(launch)?, Instant::now()));
+                    starts += 1;
+                }
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+        if Instant::now() > deadline {
+            return Err(format!("{NOT_STARTED} ({})", path.display()));
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if let Ok(c) = Client::connect(&path).await {
-            return Ok(c);
+    }
+}
+
+/// Wait until the core has closed this connection.
+async fn gone(core: &Connection) {
+    let mut ended = core.ended.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(5), ended.wait_for(|ended| *ended)).await;
+}
+
+/// Ask an older core to quit, when that cuts nothing off and the bundled one
+/// runs and is newer: a person is never left without a core for a broken one.
+async fn quit_if_idle(core: &Connection, hello: &Value, launch: &Launch) -> bool {
+    if !nothing_running(core).await {
+        return false;
+    }
+    let Some(bundled) = bundled_version(launch).await else {
+        eprintln!("[local-transcribe] the bundled core does not run ({}); keeping the older one", launch.ltcd.display());
+        return false;
+    };
+    older(hello["version"].as_str(), &bundled)
+        // Refused while it records, transcribes or downloads.
+        && core.client.call("core.shutdown", serde_json::json!({ "whenIdle": true })).await.is_ok()
+}
+
+async fn bundled_version(launch: &Launch) -> Option<String> {
+    let mut cmd = crate::proc::command(&launch.ltcd);
+    cmd.arg("--version");
+    let out = tauri::async_runtime::spawn_blocking(move || cmd.output()).await.ok()?.ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().strip_prefix("ltcd ").map(String::from))?
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64)
+}
+
+/// When this app was opened (first asked in `set_app`).
+fn opened() -> i64 {
+    static AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *AT.get_or_init(now_ms)
+}
+
+/// What an older core calls idle but would still cut off: a chat reply, a
+/// summary, a live transcript being finished after Stop, and a recording the
+/// page makes itself (the core only gets its pieces).
+async fn nothing_running(core: &Connection) -> bool {
+    let ask = async |method: &str, params: Value| match core.client.call(method, params).await {
+        Ok(answer) => Some(answer),
+        // A core from before the method has nothing of the kind running.
+        Err(e) if e.code == ltc_protocol::codes::METHOD_NOT_FOUND => Some(Value::Null),
+        Err(_) => None,
+    };
+    if ask("live.status", Value::Null).await != Some(Value::Null) {
+        return false;
+    }
+    let Some(chats) = ask("agent.chats", Value::Null).await else { return false };
+    if chats.as_array().into_iter().flatten().any(|chat| chat["running"] == true) {
+        return false;
+    }
+    let Some(meetings) = ask("meetings.list", Value::Null).await else { return false };
+    let meetings = meetings.as_array().map(Vec::as_slice).unwrap_or_default();
+    // Not ended and from this run of the app: the page may be recording it. An
+    // older one was left by a window that is gone, and must not block for good.
+    if meetings.iter().any(|m| m["endedAt"].is_null() && m["createdAt"].as_i64().is_some_and(|at| at >= opened())) {
+        return false;
+    }
+    // The core notes a summary before it sends the transcript, and says nothing
+    // when it ends: it is over when the meeting has a summary made since.
+    let Ok(log) = core.client.call("settings.get", serde_json::json!({ "key": "network-log" })).await else { return true };
+    let rows: Vec<Value> = match log {
+        Value::String(text) => serde_json::from_str(&text).unwrap_or_default(),
+        Value::Array(rows) => rows,
+        _ => Vec::new(),
+    };
+    let since = now_ms() - SUMMARY_MS;
+    let recent: Vec<(i64, &str)> = rows
+        .iter()
+        .filter_map(|r| Some((r["at"].as_i64()?, r["why"].as_str()?)))
+        .filter(|(at, why)| *at > since && why.starts_with("Summarized \""))
+        .collect();
+    recent.iter().all(|(at, why)| {
+        meetings.iter().any(|m| {
+            m["summary"]["createdAt"].as_i64().is_some_and(|made| made >= *at)
+                && *why == format!("Summarized \"{}\"", m["title"].as_str().unwrap_or(""))
+        })
+    })
+}
+
+/// While the app is open: replace the older core as soon as nothing runs in it.
+async fn replace_when_idle(slot: Arc<Mutex<Option<Connection>>>, waiting: Arc<AtomicUsize>, mut core: Connection, launch: Launch) {
+    loop {
+        tokio::time::sleep(RETRY).await;
+        let mut slot = slot.lock().await;
+        // Ended or already another one: the next call takes care of it.
+        if !slot.as_ref().is_some_and(|c| Arc::ptr_eq(&c.client, &core.client) && !*c.ended.borrow()) {
+            return;
+        }
+        if waiting.load(Ordering::SeqCst) > 0 {
+            continue;
+        }
+        let Ok((hello, _)) = core.call("core.hello", Value::Null, None).await else { return };
+        if !quit_if_idle(&core, &hello, &launch).await {
+            continue;
+        }
+        gone(&core).await;
+        match connect(&launch).await {
+            Ok((next, still_older)) => {
+                *slot = Some(next.clone());
+                if !still_older {
+                    return;
+                }
+                core = next;
+            }
+            Err(e) => {
+                *slot = None;
+                eprintln!("[local-transcribe] {e}");
+                return;
+            }
         }
     }
-    Err(format!("local-transcript-core did not start within 5 s ({}).", path.display()))
 }
 
-/// A core speaking another protocol (an older install still running) is
-/// asked to quit when idle — never mid-recording or mid-transcription — and
-/// the bundled one is started instead. A busy old core is kept for now.
-async fn replace_if_incompatible(client: Client, launch: &Launch) -> Result<Client, String> {
-    let hello = client.call("core.hello", Value::Null).await.map_err(|e| e.message)?;
-    let theirs = hello.get("protocol").and_then(Value::as_u64);
-    if theirs == Some(u64::from(ltc_protocol::PROTOCOL_VERSION)) {
-        return Ok(client);
+/// Counts a call of this window for as long as it waits.
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl<'a> Waiting<'a> {
+    fn new(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(count)
     }
-    if client.call("core.shutdown", serde_json::json!({ "whenIdle": true })).await.is_err() {
-        eprintln!("[local-transcribe] the running core (protocol {theirs:?}) is busy; using it until it is idle");
-        return Ok(client);
-    }
-    drop(client);
-    let path = ltc_protocol::socket_path();
-    for _ in 0..50 {
-        if Client::connect(&path).await.is_err() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    spawn_core(launch)?;
-    wait_for_core().await
 }
 
-/// Whether a call that failed with `error` may be made again on a new
-/// connection. "The core closed the connection." can also mean that the core
-/// already did it: a message or a transcript must not go out twice, so those
-/// are repeated only when the call was never handed over.
-fn may_repeat(method: &str, error: &str) -> bool {
-    match method {
-        "agent.send" | "summary.run" | "summary.text" => error == "The connection to the core is closed.",
-        _ => error.contains("connection"),
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// The two ways a call is lost with its connection (`ltc-protocol`'s literal
+/// texts). Any other error is the core's answer, also one that says
+/// "connection" about a mail or calendar server.
+const NEVER_SENT: &str = "The connection to the core is closed.";
+const MAYBE_SENT: &str = "The core closed the connection.";
+const NOT_KNOWN: &str = "The connection to the background part of the app was lost, so it is not known whether this was done. Check before you try again.";
+
+/// The methods that end the same when the core does them twice: reading, and
+/// writing a given value under a given name. A method not listed here, also a
+/// new one, is repeated only when the core never got it.
+const REPEATABLE: &[&str] = &[
+    "core.hello", "core.status", "core.shutdown",
+    "settings.get", "settings.set",
+    "db.get", "db.getAll", "db.getByIndex", "db.put", "db.patch", "db.delete", "db.deleteMeeting",
+    "db.commitTranscript", "db.setSegmentSpeakers",
+    "recordings.list", "recordings.read", "recordings.readMeta", "recordings.writeChunk", "recordings.writeMeta",
+    "recordings.delete",
+    "recording.devices", "recording.status", "recording.monitorPoll",
+    "audio.decode", "audio.soundLogPeek", "power.keepAwake", "storage.usage",
+    "mirror.dir", "mirror.fileSize",
+    "models.status", "models.list", "models.progress", "diarize.status", "diarize.progress", "live.status",
+    "calendar.list", "calendar.thunderbird",
+    "gitlab.test", "gitlab.projects", "gitlab.groups", "gitlab.people", "gitlab.members", "gitlab.labels",
+    "gitlab.issueStates",
+    "agent.status", "agent.chats", "agent.chat", "look.get", "look.list", "summary.agents",
+];
+
+fn repeatable(method: &str, params: &Value) -> bool {
+    // A file written whole can be written again; an appended piece would be twice.
+    REPEATABLE.contains(&method) || (method == "mirror.writeFile" && params["append"] != true)
+}
+
+/// The error the app gets for a lost call that is not made again.
+fn told(method: &str, repeatable: bool, error: String) -> String {
+    // The app knows the protocol's sentence for the agent and says its own.
+    if error == MAYBE_SENT && !repeatable && !method.starts_with("agent.") { NOT_KNOWN.into() } else { error }
 }
 
 /// The core events the app follows. The page and the browser tests read the same file.
@@ -342,6 +527,7 @@ impl CoreState {
     /// Called once from `lib.rs` setup; the launch plan (which may copy the
     /// core out of an AppImage) is worked out on first use, off the main thread.
     pub fn set_app(&self, app: tauri::AppHandle) {
+        opened();
         let _ = self.app.set(app);
     }
 
@@ -367,23 +553,28 @@ impl CoreState {
             }
         }
         let launch = self.launch().await;
-        let c = Connection::new(connect(&launch).await?).await;
+        let (c, still_older) = connect(&launch).await?;
         *guard = Some(c.clone());
+        if still_older {
+            tauri::async_runtime::spawn(replace_when_idle(self.client.clone(), self.waiting.clone(), c.clone(), launch));
+        }
         Ok(c)
     }
 
     /// One call; a broken connection (core restarted) is reopened once, and
-    /// the call repeated when that is safe (`may_repeat`).
+    /// the call repeated when the core never got it or repeating it is safe.
     pub async fn call(&self, method: &str, params: Value, binary: Option<Vec<u8>>) -> Result<(Value, Option<Vec<u8>>), String> {
+        let _waiting = Waiting::new(&self.waiting);
         let client = self.client().await?;
+        let repeatable = repeatable(method, &params);
         match client.call(method, params.clone(), binary.clone()).await {
-            Err(e) if e.contains("connection") => {
+            Err(e) if e == NEVER_SENT || e == MAYBE_SENT => {
                 *self.client.lock().await = None;
-                if !may_repeat(method, &e) {
-                    return Err(e);
+                if e == MAYBE_SENT && !repeatable {
+                    return Err(told(method, repeatable, e));
                 }
                 let client = self.client().await?;
-                client.call(method, params, binary).await
+                client.call(method, params, binary).await.map_err(|e| told(method, repeatable, e))
             }
             other => other,
         }
@@ -508,17 +699,145 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    #[test]
-    fn a_message_or_summary_the_core_may_have_received_is_not_repeated() {
-        let (unsent, unclear) = ("The connection to the core is closed.", "The core closed the connection.");
-        for method in ["agent.send", "summary.run", "summary.text"] {
-            assert!(super::may_repeat(method, unsent), "{method}");
-            assert!(!super::may_repeat(method, unclear), "{method}");
-            assert!(!super::may_repeat(method, "The provider refused the connection."), "{method}");
+    /// A stand-in core: it answers `core.hello`, and for every other method
+    /// notes it and closes the connection without an answer (or, for
+    /// `calendar.test`, answers with a server's "connection" error).
+    #[cfg(unix)]
+    async fn losing_core(listener: tokio::net::UnixListener, seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use ltc_protocol::{Frame, RpcError, read_frame, write_frame};
+        while let Ok((stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let (read, mut write) = stream.into_split();
+                let mut read = tokio::io::BufReader::new(read);
+                while let Ok(Some(frame)) = read_frame(&mut read).await {
+                    let id = frame.header["id"].clone();
+                    let method = frame.header["method"].as_str().unwrap().to_string();
+                    let answer = match method.as_str() {
+                        "events.subscribe" => Frame::result(id, serde_json::Value::Null),
+                        "core.hello" => Frame::result(id, serde_json::json!({ "protocol": ltc_protocol::PROTOCOL_VERSION, "version": ltc_protocol::VERSION })),
+                        "calendar.test" => {
+                            seen.lock().unwrap().push(method);
+                            Frame::error(id, &RpcError::failed("The server closed the connection early."))
+                        }
+                        _ => {
+                            seen.lock().unwrap().push(method);
+                            return;
+                        }
+                    };
+                    write_frame(&mut write, &answer).await.unwrap();
+                }
+            });
         }
-        for method in ["agent.chat", "agent.status", "core.shutdown", "db.put"] {
-            assert!(super::may_repeat(method, unsent) && super::may_repeat(method, unclear), "{method}");
-            assert!(!super::may_repeat(method, "Not found"), "{method}");
+    }
+
+    /// Calendar mail, a new event and a recording start never happen twice; a
+    /// method is made again only when it ends the same either way.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_lost_call_is_made_again_only_when_that_cannot_do_it_twice() {
+        let dir = std::env::temp_dir().join(format!("lt-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("core.sock");
+        let _ = std::fs::remove_file(&socket);
+        // No other test that runs by default reads this variable.
+        std::env::set_var("LTC_SOCKET", &socket);
+        let seen = std::sync::Arc::default();
+        tokio::spawn(losing_core(tokio::net::UnixListener::bind(&socket).unwrap(), std::sync::Arc::clone(&seen)));
+        let call = async |method: &str, params: serde_json::Value| {
+            seen.lock().unwrap().clear();
+            // Its own connection, never one the last call left behind.
+            let state = super::CoreState::default();
+            let error = state.call(method, params, None).await.unwrap_err();
+            (seen.lock().unwrap().len(), error)
+        };
+        let none = serde_json::Value::Null;
+        let piece = serde_json::json!({ "append": true });
+
+        for method in [
+            "calendar.send", "calendar.createEvent", "recording.start", "recording.stop", "recording.liveTake",
+            "gitlab.upload", "gitlab.issues", "db.putIfUnchanged", "look.undo", "summary.run", "a.newMethod",
+        ] {
+            assert_eq!(call(method, none.clone()).await, (1, super::NOT_KNOWN.to_string()), "{method}");
+        }
+        assert_eq!(call("mirror.writeFile", piece).await, (1, super::NOT_KNOWN.to_string()));
+        // The app looks for this sentence.
+        assert_eq!(call("agent.send", none.clone()).await, (1, super::MAYBE_SENT.to_string()));
+        for method in ["agent.chat", "db.put", "settings.set", "recording.status", "core.shutdown", "mirror.writeFile"] {
+            assert_eq!(call(method, none.clone()).await, (2, super::MAYBE_SENT.to_string()), "{method}");
+        }
+        // The core answered: its error is not a lost connection.
+        assert_eq!(call("calendar.test", none).await, (1, "The server closed the connection early.".to_string()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_an_older_or_unreadable_version_is_replaced() {
+        for running in [None, Some(""), Some("new"), Some("0.1.0"), Some("0.3.0")] {
+            assert!(super::older(running, "0.3.1"), "{running:?}");
+        }
+        for running in ["0.3.1", "0.3.1+build", "0.3.2", "0.10.0", "1.0.0"] {
+            assert!(!super::older(Some(running), "0.3.1"), "{running}");
+        }
+    }
+
+    /// A stand-in older core: each method has the answer given here, else it is unknown.
+    #[cfg(unix)]
+    async fn answering(answers: serde_json::Value) -> super::Connection {
+        use ltc_protocol::{Frame, RpcError, codes, read_frame, write_frame};
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("lt-older-{}-{n}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&dir);
+        let listener = tokio::net::UnixListener::bind(&dir).unwrap();
+        let client = ltc_protocol::client::Client::connect(&dir);
+        tokio::spawn(async move {
+            let (read, mut write) = listener.accept().await.unwrap().0.into_split();
+            let mut read = tokio::io::BufReader::new(read);
+            while let Ok(Some(frame)) = read_frame(&mut read).await {
+                let id = frame.header["id"].clone();
+                let method = frame.header["method"].as_str().unwrap();
+                let answer = match answers.get(method) {
+                    _ if method == "events.subscribe" => Frame::result(id, serde_json::Value::Null),
+                    Some(answer) => Frame::result(id, answer.clone()),
+                    None => Frame::error(id, &RpcError::new(codes::METHOD_NOT_FOUND, "Unknown method")),
+                };
+                write_frame(&mut write, &answer).await.unwrap();
+            }
+        });
+        let connection = super::Connection::new(client.await.unwrap()).await;
+        std::fs::remove_file(&dir).unwrap();
+        connection
+    }
+
+    /// What a 0.3.0 core would let be cut off keeps it running.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_older_core_is_left_alone_while_something_runs_in_it() {
+        use serde_json::json;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+        let noted = |at: i64| json!(json!([{ "at": at, "why": "Summarized \"Weekly\"" }]).to_string());
+        let meeting = |made: i64| json!([{ "title": "Weekly", "summary": { "createdAt": made } }]);
+        let nothing = [
+            json!({}),
+            json!({ "live.status": null, "agent.chats": [{ "running": false }], "settings.get": null }),
+            json!({ "settings.get": noted(now - 1000), "meetings.list": meeting(now) }),
+            json!({ "settings.get": noted(now - super::SUMMARY_MS - 1000), "meetings.list": [] }),
+            // Left by a window that is gone, and one that was saved.
+            json!({ "meetings.list": [{ "createdAt": 1 }, { "createdAt": now + 60_000, "endedAt": now }] }),
+        ];
+        for answers in nothing {
+            assert!(super::nothing_running(&answering(answers.clone()).await).await, "{answers}");
+        }
+        let something = [
+            json!({ "live.status": { "status": "finishing" } }),
+            json!({ "agent.chats": [{ "running": false }, { "running": true }] }),
+            json!({ "settings.get": noted(now - 1000), "meetings.list": [{ "title": "Weekly" }] }),
+            json!({ "settings.get": noted(now - 1000), "meetings.list": meeting(now - 2000) }),
+            json!({ "meetings.list": [{ "createdAt": now + 60_000 }] }),
+        ];
+        for answers in something {
+            assert!(!super::nothing_running(&answering(answers.clone()).await).await, "{answers}");
         }
     }
 
@@ -598,6 +917,264 @@ mod live {
         panic!("no {wanted}, only {seen:?}");
     }
 
+    /// The events one window collects until it has every followed type.
+    async fn all_events(state: &CoreState) -> Vec<String> {
+        let mut seen: Vec<String> = Vec::new();
+        for _ in 0..150 {
+            seen.extend(std::mem::take(&mut *state.events.lock().await).iter().map(|e| e["type"].as_str().unwrap_or_default().to_string()));
+            if followed().iter().all(|kind| seen.iter().any(|s| s == kind)) { return seen; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("only {seen:?}");
+    }
+
+    // The update tests. Besides LTC_SOCKET and LTCD (the new core) they need
+    // LT_OLD_LTCD (a 0.3.0 core), own LTC_DATA_DIR and LTC_MIRROR_DIR, and for
+    // the busy cases CLAUDE_BIN (the core's `fake_agent`), WHISPER_CLI_PATH (one
+    // that never ends), LTC_MODELS_DIR with a model, ALSA_CONFIG_PATH (a "null"
+    // device) and LT_TONE_B64 (a file: a WAV with sound, as base64).
+
+    /// The 0.3.0 core, as the app before this one left it running.
+    async fn start_old() -> (std::process::Child, Client) {
+        let path = ltc_protocol::socket_path();
+        if let Ok(running) = Client::connect(&path).await {
+            let _ = running.call("core.shutdown", serde_json::json!({ "whenIdle": false })).await;
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        let mut old = std::process::Command::new(std::env::var_os("LT_OLD_LTCD").expect("LT_OLD_LTCD")).spawn().unwrap();
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if let Ok(client) = Client::connect(&path).await {
+                return (old, client);
+            }
+        }
+        let _ = old.kill();
+        let _ = old.wait();
+        panic!("the old core did not start");
+    }
+
+    async fn serving(state: &CoreState) -> String {
+        state.call("core.hello", Value::Null, None).await.unwrap().0["version"].as_str().unwrap_or_default().to_string()
+    }
+
+    async fn kept(state: &CoreState, old: &mut std::process::Child) -> String {
+        let answer = serving(state).await;
+        let running = old.try_wait().unwrap().is_none();
+        format!("serving {answer}, old process {}", if running { "running" } else { "gone" })
+    }
+
+    async fn ask(client: &Client, method: &str, params: Value) -> Value {
+        client.call(method, params).await.unwrap_or_else(|e| panic!("{method}: {}", e.message))
+    }
+
+    async fn mine(state: &CoreState, method: &str, params: Value) -> Value {
+        state.call(method, params, None).await.unwrap_or_else(|e| panic!("{method}: {e}")).0
+    }
+
+    /// The same app session, nothing restarted: the new core takes over.
+    async fn replaced_later(state: &CoreState, old: &mut std::process::Child) {
+        let from = std::time::Instant::now();
+        while old.try_wait().unwrap().is_none() {
+            assert!(from.elapsed() < Duration::from_secs(30), "the old core was never replaced");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(serving(state).await, ltc_protocol::VERSION);
+        eprintln!("  after it ended: replaced in {:.0?}, same app session", from.elapsed());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn update_replaces_an_idle_older_core_and_keeps_the_data() {
+        let (mut old, client) = start_old().await;
+        let meeting = serde_json::json!({ "id": "kept", "title": "Kept", "createdAt": 1, "endedAt": 2, "durationMs": 1 });
+        ask(&client, "db.put", serde_json::json!({ "store": "meetings", "value": meeting })).await;
+        ask(&client, "settings.set", serde_json::json!({ "key": "recording-prefs", "value": "{\"keepAwake\":false}" })).await;
+        let before = (ask(&client, "settings.get", serde_json::json!({})).await, ask(&client, "meetings.list", serde_json::json!({})).await);
+        let state = CoreState::default();
+        eprintln!("idle: {}", kept(&state, &mut old).await);
+        assert_eq!(serving(&state).await, ltc_protocol::VERSION);
+        assert!(old.try_wait().unwrap().is_some(), "the old process is still there");
+        let after = (mine(&state, "settings.get", serde_json::json!({})).await, mine(&state, "meetings.list", serde_json::json!({})).await);
+        assert_eq!(before, after, "settings and meetings");
+        eprintln!("  settings and meetings are the same: {}", before == after);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn update_waits_for_a_recording_the_page_makes() {
+        let (mut old, client) = start_old().await;
+        let meeting = serde_json::json!({ "id": "page", "title": "Page", "createdAt": opened() });
+        ask(&client, "db.put", serde_json::json!({ "store": "meetings", "value": meeting })).await;
+        let state = CoreState::default();
+        eprintln!("recording made by the page: {}", kept(&state, &mut old).await);
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        eprintln!("  12 s later: {}", kept(&state, &mut old).await);
+        assert!(old.try_wait().unwrap().is_none());
+        mine(&state, "db.patch", serde_json::json!({ "store": "meetings", "key": "page", "patch": { "endedAt": now_ms() } })).await;
+        replaced_later(&state, &mut old).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn update_waits_for_a_recording() {
+        let (mut old, client) = start_old().await;
+        let started = ask(&client, "recording.start", serde_json::json!({ "mode": "speaker", "title": "Running" })).await;
+        let state = CoreState::default();
+        eprintln!("recording: {}", kept(&state, &mut old).await);
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        eprintln!("  12 s later: {}", kept(&state, &mut old).await);
+        let status = mine(&state, "recording.status", serde_json::json!({})).await;
+        assert!(old.try_wait().unwrap().is_none(), "cut off: {status}");
+        assert_eq!(status["state"], "recording", "{status} {started}");
+        mine(&state, "recording.stop", serde_json::json!({})).await;
+        replaced_later(&state, &mut old).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn update_waits_for_a_transcription() {
+        let (mut old, client) = start_old().await;
+        let meeting = serde_json::json!({ "id": "talk", "title": "Talk", "createdAt": 1, "endedAt": 2 });
+        ask(&client, "db.put", serde_json::json!({ "store": "meetings", "value": meeting })).await;
+        let tone = std::fs::read_to_string(std::env::var_os("LT_TONE_B64").expect("LT_TONE_B64")).unwrap();
+        let chunk = serde_json::json!({ "request": { "meetingId": "talk", "track": "", "name": "000000.wav", "dataBase64": tone.trim() } });
+        ask(&client, "recordings.writeChunk", chunk).await;
+        ask(&client, "transcription.start", serde_json::json!({ "meetingId": "talk" })).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let state = CoreState::default();
+        eprintln!("transcription: {}", kept(&state, &mut old).await);
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        eprintln!("  12 s later: {}", kept(&state, &mut old).await);
+        let meeting = mine(&state, "db.get", serde_json::json!({ "store": "meetings", "key": "talk" })).await;
+        assert!(old.try_wait().unwrap().is_none(), "cut off: {meeting}");
+        assert_eq!(meeting["transcriptionStatus"], "processing", "{meeting}");
+        mine(&state, "transcription.cancel", serde_json::json!({ "meetingId": "talk" })).await;
+        replaced_later(&state, &mut old).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn update_waits_for_a_chat_reply() {
+        let (mut old, client) = start_old().await;
+        ask(&client, "agent.connect", serde_json::json!({ "agent": "claude-code" })).await;
+        let sent = ask(&client, "agent.send", serde_json::json!({ "text": "slow" })).await;
+        let chat = serde_json::json!({ "chatId": sent["chatId"] });
+        let state = CoreState::default();
+        eprintln!("chat reply: {}", kept(&state, &mut old).await);
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        eprintln!("  12 s later: {}", kept(&state, &mut old).await);
+        let got = mine(&state, "agent.chat", chat.clone()).await;
+        assert!(old.try_wait().unwrap().is_none(), "cut off: {got}");
+        assert_eq!(got["running"], true, "{got}");
+        mine(&state, "agent.stop", chat).await;
+        replaced_later(&state, &mut old).await;
+    }
+
+    /// The AI assistant here is a server that answers only when told to. Its
+    /// address is not one the core calls "this computer", so it is noted.
+    #[tokio::test]
+    #[ignore]
+    async fn update_waits_for_a_summary() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.2:0").unwrap();
+        let url = format!("http://{}/v1", server.local_addr().unwrap());
+        let (finish, finished) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let mut request = server.accept().unwrap().0;
+            let _ = request.read(&mut [0; 65536]);
+            finished.recv().unwrap();
+            let body = serde_json::json!({ "choices": [{ "message": { "content": "# TL;DR\nDone.\n# Key points\n- a\n# Action items\n- None" } }] }).to_string();
+            write!(request, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let (mut old, client) = start_old().await;
+        let meeting = serde_json::json!({ "id": "sum", "title": "To sum up", "createdAt": 1, "endedAt": 2, "transcriptionStatus": "completed" });
+        ask(&client, "db.put", serde_json::json!({ "store": "meetings", "value": meeting })).await;
+        let config = serde_json::json!({ "preset": "custom", "baseUrl": url, "model": "m" });
+        let running = tokio::spawn(async move { ask(&client, "summary.run", serde_json::json!({ "meetingId": "sum", "config": config })).await });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let state = CoreState::default();
+        eprintln!("summary: {}", kept(&state, &mut old).await);
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        eprintln!("  12 s later: {}", kept(&state, &mut old).await);
+        assert!(old.try_wait().unwrap().is_none(), "cut off");
+        finish.send(()).unwrap();
+        running.await.unwrap();
+        replaced_later(&state, &mut old).await;
+        let meeting = mine(&state, "db.get", serde_json::json!({ "store": "meetings", "key": "sum" })).await;
+        assert_eq!(meeting["summary"]["text"], "Done.", "{meeting}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn update_with_two_windows_starting_at_once() {
+        let (mut old, _client) = start_old().await;
+        let (first, second) = (CoreState::default(), CoreState::default());
+        let (a, b) = tokio::join!(serving(&first), serving(&second));
+        eprintln!("two windows: {a} and {b}, old process {}", if old.try_wait().unwrap().is_some() { "gone" } else { "running" });
+        assert_eq!((a.as_str(), b.as_str()), (ltc_protocol::VERSION, ltc_protocol::VERSION));
+        let pid = |v: Value| v["pid"].as_u64().unwrap();
+        assert_eq!(pid(mine(&first, "core.status", serde_json::json!({})).await), pid(mine(&second, "core.status", serde_json::json!({})).await));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore]
+    async fn update_with_a_bundled_core_that_does_not_start() {
+        use std::os::unix::fs::PermissionsExt;
+        let real = std::env::var_os("LTCD").unwrap();
+        let fake = std::env::temp_dir().join(format!("lt-broken-{}", std::process::id()));
+        let broken = |body: &str| {
+            std::fs::write(&fake, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::env::set_var("LTCD", &fake);
+        };
+        // It does not even run: the old core is kept.
+        broken("exit 1");
+        let (mut old, _client) = start_old().await;
+        let state = CoreState::default();
+        eprintln!("bundled core does not run: {}", kept(&state, &mut old).await);
+        assert!(old.try_wait().unwrap().is_none());
+        // It says its version and then fails: a plain message, each call ends.
+        broken("[ \"$1\" = --version ] && echo ltcd 9.9.9 && exit 0\nexit 1");
+        let state = CoreState::default();
+        for _ in 0..2 {
+            let from = std::time::Instant::now();
+            let error = state.call("core.hello", Value::Null, None).await.unwrap_err();
+            eprintln!("bundled core fails to start, after {:.1?}: {error}", from.elapsed());
+            assert!(error.starts_with(NOT_STARTED) && from.elapsed() < Duration::from_secs(10), "{error}");
+        }
+        // The same file works again (this window keeps the path it found).
+        broken(&format!("exec '{}' \"$@\"", real.to_string_lossy()));
+        assert_eq!(serving(&state).await, ltc_protocol::VERSION, "a working one is started by the next call");
+        eprintln!("  it works again: the next call starts the new core");
+        std::env::set_var("LTCD", real);
+        std::fs::remove_file(&fake).unwrap();
+    }
+
+    /// A busy computer, or Windows looking through a new program: the core takes
+    /// longer than the 5 s the app used to wait.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore]
+    async fn update_waits_for_a_core_that_starts_slowly() {
+        use std::os::unix::fs::PermissionsExt;
+        let real = std::env::var("LTCD").unwrap();
+        let slow = std::env::temp_dir().join(format!("lt-slow-{}", std::process::id()));
+        std::fs::write(&slow, format!("#!/bin/sh\n[ \"$1\" = --version ] || sleep 8\nexec {real} \"$@\"\n")).unwrap();
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if let Ok(running) = Client::connect(&ltc_protocol::socket_path()).await {
+            let _ = running.call("core.shutdown", serde_json::json!({ "whenIdle": false })).await;
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
+        std::env::set_var("LTCD", &slow);
+        let from = std::time::Instant::now();
+        let answer = CoreState::default().call("core.hello", Value::Null, None).await;
+        eprintln!("slow start: {} after {:.1?}", answer.as_ref().map_or_else(|e| e.clone(), |_| "answered".into()), from.elapsed());
+        std::env::set_var("LTCD", real);
+        std::fs::remove_file(&slow).unwrap();
+        assert!(answer.is_ok());
+    }
+
     /// Two windows on one core: a change made in the first reaches the second.
     /// `CLAUDE_BIN` must be the core's `fake_agent`.
     #[tokio::test]
@@ -617,18 +1194,24 @@ mod live {
         // A look change, then more switches than the queue ever held, while the page is not reading.
         first.call("look.use", serde_json::json!({ "id": "night" }), None).await.unwrap();
         for n in 0..150 { switch(n % 2 == 0).await.unwrap(); }
-        let seen = next_events(&second, "agent.state").await;
-        assert!(seen.iter().any(|kind| kind == "look.changed"), "{seen:?}");
+        let seen = next_events(&second, "look.changed").await;
         assert!(seen.len() <= followed().len() + 1, "{seen:?}");
 
-        // The core is replaced: everything is read again.
+        // The core is replaced: everything is read again. Nothing from before counts.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        second.events.lock().await.clear();
         first.call("core.shutdown", Value::Null, None).await.unwrap();
         for _ in 0..50 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             if first.call("core.hello", Value::Null, None).await.is_ok() { break; }
         }
-        let mut again = next_events(&second, "agent.state").await;
-        again.extend(std::mem::take(&mut *second.events.lock().await).iter().map(|e| e["type"].as_str().unwrap().to_string()));
-        for kind in followed() { assert!(again.iter().any(|a| a == kind), "{kind} not in {again:?}"); }
+        // Only a call starts the next core, and the window finds it a second later.
+        let calls = async {
+            loop {
+                let _ = first.call("core.hello", Value::Null, None).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        tokio::select! { _ = calls => {}, _ = all_events(&second) => {} }
     }
 }
