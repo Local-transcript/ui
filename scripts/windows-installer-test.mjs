@@ -153,8 +153,10 @@ async function clean() {
   killAll();
   await sleep(1500);
   uninstall();
-  rmSync(INSTALL, { recursive: true, force: true });
-  rmSync(DATA, { recursive: true, force: true });
+  // Windows can hold a folder for a moment after its programs end.
+  const gone = { recursive: true, force: true, maxRetries: 20, retryDelay: 500 };
+  rmSync(INSTALL, gone);
+  rmSync(DATA, gone);
 }
 
 // ---- meetings and settings ----
@@ -306,7 +308,7 @@ async function main() {
   install(NEW);
   s = await startCore();
   try {
-    await rpc('recording.start', { mode: 'mic' });
+    await rpc('recording.start', { mode: 'dual' });
     await sleep(3000);
     check('a recording makes the core busy', (await rpc('core.status')).busy === true);
     const rc = install(NEW, { busy: true });
@@ -369,7 +371,8 @@ async function withoutVcRuntime() {
 async function personSeesMessage(pid) {
   const old = hashes();
   const child = kind === 'msi'
-    ? spawn('msiexec.exe', ['/i', NEW, '/passive', '/norestart'], { stdio: 'ignore' })
+    // Full interface, as on a double click: /passive and /qn show no messages at all.
+    ? spawn('msiexec.exe', ['/i', NEW, '/norestart'], { stdio: 'ignore' })
     : spawn(NEW, ['/P'], { stdio: 'ignore' });
   let code = null;
   child.on('exit', (c) => { code = c; });
@@ -377,12 +380,20 @@ async function personSeesMessage(pid) {
   writeFileSync(reader, `Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $all = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, [Windows.Automation.Condition]::TrueCondition)
 foreach ($w in $all) {
-  foreach ($e in $w.FindAll([Windows.Automation.TreeScope]::Subtree, [Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name) { $e.Current.Name } }
+  foreach ($e in $w.FindAll([Windows.Automation.TreeScope]::Subtree, [Windows.Automation.Condition]::TrueCondition)) {
+    $n = $e.Current.Name
+    if ($n) { $n }
+    # Click through the msi's pages; its check runs after the person presses Install.
+    if ($args[0] -eq 'msi' -and $w.Current.Name -like '*Local Transcribe*' -and $n -match '^&?(Next|Install)$' -and $e.Current.IsEnabled) {
+      try { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); "clicked $n" } catch {}
+    }
+  }
 }`);
   let message = '';
   for (let i = 0; i < 30 && !message && code === null; i++) {
     await sleep(2000);
-    const text = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', reader]).stdout;
+    const text = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', reader, kind]).stdout;
+    for (const l of text.split(/\r?\n/).filter((l) => l.startsWith('clicked '))) console.log(`    ${l}`);
     message = text.split(/\r?\n/).find((l) => /recording or transcribing/i.test(l)) ?? '';
   }
   check('a plain message appears', !!message, message || `installer exit ${code}`);
