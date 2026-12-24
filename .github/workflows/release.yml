@@ -265,13 +265,6 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "$($p.Name) needs files Windows does not include" }
           }
 
-      # The packages as they ship: everything in them must run on Ubuntu 22.04.
-      - name: Check what the Linux packages need
-        if: matrix.platform == 'ubuntu'
-        run: |
-          sudo apt-get install -y libarchive-tools binutils
-          scripts/check-linux-deps.sh "src-tauri/target/${{ matrix.target }}/release/bundle"
-
       - name: Collect installers
         shell: bash
         run: |
@@ -280,6 +273,13 @@ jobs:
           node scripts/collect-release.mjs \
             "src-tauri/target/${{ matrix.target }}/release/bundle" release \
             "${{ needs.prepare.outputs.label }}" "$os_name" "${{ matrix.arch }}"
+
+      # Exactly the files that ship: everything in them must run on Ubuntu 22.04.
+      - name: Check what the Linux packages need
+        if: matrix.platform == 'ubuntu'
+        run: |
+          sudo apt-get install -y libarchive-tools binutils
+          scripts/check-linux-deps.sh release
 
       - uses: actions/upload-artifact@v6
         with:
