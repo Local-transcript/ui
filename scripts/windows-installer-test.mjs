@@ -329,6 +329,7 @@ function wizard(args = []) {
     for (let i = 0; i < 60 && w.code === null && idle < 15; i++) idle = (await w.look(click)).clicked ? 0 : idle + 1;
     if (w.code === null) {
       note('    the installer is still open: closing it');
+      console.log(ps(`Get-Process | Where-Object { $_.Name -like '*setup*' -or $_.Name -in 'uninstall','msiexec','local-transcribe' } | ForEach-Object { "$($_.Name) $($_.Id) '$($_.MainWindowTitle)'" }`));
       run('taskkill.exe', ['/F', '/T', '/IM', kind === 'msi' ? 'msiexec.exe' : path.basename(NEW)]);
       await sleep(2000);
     }
@@ -383,6 +384,7 @@ async function oldWithWindow() {
   openApp();
   let call = {};
   for (let i = 0; i < 60 && !call.ok; i++) { await sleep(500); call = await windowCall('core.status'); }
+  if (!call.ok) console.log(ps(`Get-CimInstance Win32_Process | Where-Object Name -in 'local-transcribe.exe','msedgewebview2.exe','ltcd.exe' | ForEach-Object { "$($_.Name) $($_.ProcessId) $($_.CommandLine)" }; netstat -ano | Select-String LISTENING | Select-String 127.0.0.1; reg query HKCU\\Software\\Policies\\Microsoft\\Edge\\WebView2 /s`));
   if (!call.ok) throw new Error(`The 0.2.0 window could not be asked to call its core: ${JSON.stringify(call)}`);
   await seed();
   return { old: hashes(), data: await snapshot() };
