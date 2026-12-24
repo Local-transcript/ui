@@ -7,26 +7,28 @@ permissions:
   actions: read
 jobs:
   before:
-    name: ${{ matrix.kind }} before the fix
+    name: ${{ matrix.kind }} ${{ matrix.when }} the fix
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { kind: setup, suffix: '-setup.exe' }
-          - { kind: msi, suffix: '.msi' }
+          - { when: before, run: 51644885269, kind: setup, suffix: '-setup.exe' }
+          - { when: before, run: 51644885269, kind: msi, suffix: '.msi' }
+          - { when: after, run: 51656517546, kind: setup, suffix: '-setup.exe' }
+          - { when: after, run: 51656517546, kind: msi, suffix: '.msi' }
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-      - name: Packages of run 51644885269 and 0.2.0
+      - name: Packages of run ${{ matrix.run }} and 0.2.0
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 51644885269 -n release-windows-x64 -D new
+          gh run download ${{ matrix.run }} -n release-windows-x64 -D new
           gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_x64${{ matrix.suffix }}' -D old
       - name: Click through, and a core that never answers
         shell: bash

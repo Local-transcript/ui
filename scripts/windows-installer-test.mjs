@@ -261,9 +261,9 @@ async function updateOverRunningCore(busy, expected) {
 
 // ---- the installer's windows, clicked the way a person does ----
 const clicker = path.join(TMP, 'wizard.ps1');
-writeFileSync(clicker, `param([string]$names, [string]$click = '')
+writeFileSync(clicker, `param([string]$names, [string]$click = '', [string]$how = '')
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -Name Ui -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f);'
+Add-Type -Name Ui -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f); [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h); [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);'
 $ids = @(Get-Process -Name ($names -split ',') -ErrorAction SilentlyContinue | ForEach-Object Id)
 $any = [Windows.Automation.Condition]::TrueCondition
 $buttons = @()
@@ -283,7 +283,9 @@ if ($click) {
     $h = [IntPtr]$hit.Current.NativeWindowHandle
     # A message box takes BM_CLICK only while it is the active window.
     [void][Ui]::SetForegroundWindow([Ui]::GetAncestor($h, 2))
-    [void][Ui]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    # BM_CLICK, or what a click sends to the dialog (WM_COMMAND) when that did nothing.
+    if ($how -eq 'command') { [void][Ui]::PostMessage([Ui]::GetParent($h), 0x0111, [IntPtr][Ui]::GetDlgCtrlID($h), $h) }
+    else { [void][Ui]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) }
     "clicked $($hit.Current.Name)"
     break
   }
@@ -302,9 +304,9 @@ function wizard(args = []) {
   const w = { code: null, seen: new Set() };
   running.push(child);
   child.on('exit', (c) => { w.code = c; });
-  w.look = async (click = '') => {
+  w.look = async (click = '', how = '') => {
     await sleep(1000); // also lets the exit event of the installer arrive
-    const out = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clicker, names, click]);
+    const out = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clicker, names, click, how]);
     const lines = out.stdout.split(/\r?\n/);
     for (const l of lines.filter((l) => l.startsWith('clicked '))) note(`    ${l}`);
     const texts = lines.filter((l) => l.startsWith('text ')).map((l) => l.slice(5));
@@ -312,7 +314,7 @@ function wizard(args = []) {
       if (!w.seen.has(t)) note(`    shows: ${t.slice(0, 300)}`);
       w.seen.add(t);
     }
-    return { text: texts.join('\n'), clicked: lines.some((l) => l.startsWith('clicked ')), errors: out.stderr };
+    return { text: texts.join('\n'), clicked: lines.find((l) => l.startsWith('clicked ')), errors: out.stderr };
   };
   /** Clicks `click` until a window shows `pattern`; does not click on that window. */
   w.until = async (pattern, click = 'OK', tries = 30) => {
@@ -325,8 +327,13 @@ function wizard(args = []) {
   };
   /** Clicks forward until the installer ends or nothing can be clicked any more. */
   w.finish = async (click = FORWARD) => {
-    let idle = 0;
-    for (let i = 0; i < 60 && w.code === null && idle < 15; i++) idle = (await w.look(click)).clicked ? 0 : idle + 1;
+    let idle = 0, last, same = 0;
+    for (let i = 0; i < 60 && w.code === null && idle < 15 && same < 8; i++) {
+      const r = await w.look(click, same >= 2 ? 'command' : '');
+      idle = r.clicked ? 0 : idle + 1;
+      same = r.clicked && r.clicked === last ? same + 1 : 0;
+      last = r.clicked;
+    }
     if (w.code === null) {
       note('    the installer is still open: closing it');
       console.log(ps(`Get-Process | Where-Object { $_.Name -like '*setup*' -or $_.Name -in 'uninstall','msiexec','local-transcribe' } | ForEach-Object { "$($_.Name) $($_.Id) '$($_.MainWindowTitle)'" }`));
@@ -343,16 +350,16 @@ const BUSY = /recording or transcribing/i;
 
 // ---- the 0.2.0 window, asked to call its core the way its own buttons do ----
 const DEBUG_PORT = 9223;
-// The environment variable alone is not enough: the app passes WebView2 its own
-// arguments. This override, per program name, is added to them.
+// The runner is elevated, and WebView2 then takes extra arguments only from the
+// machine-wide policy.
 function allowDebugging() {
-  ps(`$k = 'HKCU:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item $k -Force | Out-Null; Set-ItemProperty $k 'local-transcribe.exe' '--remote-debugging-port=${DEBUG_PORT}'`);
+  ps(`$k = 'HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item $k -Force | Out-Null; Set-ItemProperty $k 'local-transcribe.exe' '--remote-debugging-port=${DEBUG_PORT}'`);
 }
 function openApp() {
   allowDebugging();
   spawn(path.join(INSTALL, 'local-transcribe.exe'), [], {
     detached: true, stdio: 'ignore',
-    env: { ...env, WHISPER_CLI_PATH: fakeEngine, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${DEBUG_PORT}` },
+    env: { ...env, WHISPER_CLI_PATH: fakeEngine },
   }).unref();
 }
 /** `{ ok }` or `{ err }` from the window's own `core_call`; `{ closed }` when there is no window. */
@@ -384,7 +391,7 @@ async function oldWithWindow() {
   openApp();
   let call = {};
   for (let i = 0; i < 60 && !call.ok; i++) { await sleep(500); call = await windowCall('core.status'); }
-  if (!call.ok) console.log(ps(`Get-CimInstance Win32_Process | Where-Object Name -in 'local-transcribe.exe','msedgewebview2.exe','ltcd.exe' | ForEach-Object { "$($_.Name) $($_.ProcessId) $($_.CommandLine)" }; netstat -ano | Select-String LISTENING | Select-String 127.0.0.1; reg query HKCU\\Software\\Policies\\Microsoft\\Edge\\WebView2 /s`));
+  if (!call.ok) console.log(ps(`Get-CimInstance Win32_Process | Where-Object Name -in 'local-transcribe.exe','msedgewebview2.exe','ltcd.exe' | ForEach-Object { "$($_.Name) $($_.ProcessId) $($_.CommandLine)" }; netstat -ano | Select-String LISTENING | Select-String 127.0.0.1; reg query HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2 /s`));
   if (!call.ok) throw new Error(`The 0.2.0 window could not be asked to call its core: ${JSON.stringify(call)}`);
   await seed();
   return { old: hashes(), data: await snapshot() };
