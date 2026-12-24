@@ -767,7 +767,7 @@ async function neverAnswers(expected) {
     const status = await freshOld();
     const start = { old: hashes() };
     freeze(status.pid);
-    const w = wizard(['/P']);
+    const w = wizard(kind === 'msi' ? [] : ['/P']);
     // The page stays without buttons for the whole time limit: wait for the message.
     await w.until(/not answering/i, 'OK,Next,Install', 40);
     await w.finish('OK,Next,Install,Finish');
