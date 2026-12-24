@@ -37,8 +37,16 @@
     "license": "MIT",
     "category": "Productivity",
     "shortDescription": "Private, on-device meeting recorder and transcriber",
-    "longDescription": "Record meetings (microphone, device audio, or both as separate tracks), transcribe them locally with whisper.cpp or voxtype, and summarize them with a local LLM. Your audio never leaves your machine.",
+    "longDescription": "Record meetings (microphone, device audio, or both as separate tracks), transcribe them locally with whisper.cpp or voxtype, and summarize them with a local LLM. Your audio stays on your computer unless you set up your own transcription server.",
     "homepage": "https://github.com/Local-transcript/ui",
+    "linux": {
+      "deb": {
+        "depends": ["curl"]
+      },
+      "rpm": {
+        "depends": ["curl"]
+      }
+    },
     "macOS": {
       "minimumSystemVersion": "12.0",
       "entitlements": "Entitlements.plist"

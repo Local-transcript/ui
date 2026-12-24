@@ -8,7 +8,7 @@ Private, on-device meeting recorder and transcriber. Your audio stays on your co
 ### New in 0.3.0
 
 - **Chat with your own Claude.** Open **Chat** and connect the Claude Code you already have on this computer. Nothing is sent until you click **Connect** and send a message; **Disconnect** is always there.
-- **Change the look by asking.** Write "make it dark with rounded corners" and the open app changes. Every change has **Undo**, and you can switch this off in Settings → Chat.
+- **Change the look by asking.** Write "make it dark with rounded corners" and the open app changes. You can undo the latest change, and you can switch this off in Settings → Chat.
 - **Looks.** A dark look called **Night**, looks you save under your own names, and **Ctrl+Shift+L** to go back to the standard look.
 - **Fixed:** the open window keeps working after the background service restarts, and a finished live transcript is no longer marked "processing" again when you stop a recording.
 - **Changed:** the app no longer checks for updates. To update, install the new version over the old one.

@@ -9,7 +9,7 @@ offline after that.
 ### New in 0.3.0
 
 - **Chat with your own Claude.** Open **Chat** and connect the Claude Code you already have on this computer. Nothing is sent until you click **Connect** and send a message; **Disconnect** is always there.
-- **Change the look by asking.** Write "make it dark with rounded corners" and the open app changes. Every change has **Undo**, and you can switch this off in Settings → Chat.
+- **Change the look by asking.** Write "make it dark with rounded corners" and the open app changes. You can undo the latest change, and you can switch this off in Settings → Chat.
 - **Looks.** A dark look called **Night**, looks you save under your own names, and **Ctrl+Shift+L** to go back to the standard look.
 - **Fixed:** the open window keeps working after the background service restarts, and a finished live transcript is no longer marked "processing" again when you stop a recording.
 - **Changed:** the app no longer checks for updates. To update, install the new version over the old one.
@@ -27,10 +27,12 @@ offline after that.
 
 | File | For |
 | --- | --- |
-| `LocalTranscriber_{{VERSION}}_linux_amd64.deb` | **Ubuntu 22.04+ / Debian / Mint** (Intel/AMD). Recommended — opens in App Center. |
+| `LocalTranscriber_{{VERSION}}_linux_amd64.deb` | **Ubuntu 22.04+ / Debian / Mint** (Intel/AMD). Recommended — opens in the software installer. |
 | `LocalTranscriber_{{VERSION}}_linux_amd64.AppImage` | Any distro, no install (make executable, run). |
 | `LocalTranscriber_{{VERSION}}_linux_amd64.rpm` | Fedora / RHEL / openSUSE. |
 | `…_linux_arm64.deb` · `.AppImage` · `.rpm` | The same for ARM64. |
+
+The speech model download uses `curl`. The `.deb` and `.rpm` install it for you. With the AppImage, install it once yourself if it is missing (Ubuntu: `sudo apt install curl`).
 
 Terminal install: `sudo apt install ./LocalTranscriber_{{VERSION}}_linux_amd64.deb`
 
