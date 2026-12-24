@@ -322,6 +322,10 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
   if (danger(look) !== c.link) vars['--danger'] = danger(look);
   vars['--off-stripe'] = offStripe(c.faint, c.surface, c.rule);
   vars['--record-lamp'] = contrast(c.accent, c.bar) >= 3 ? c.accent : c.onBar;
+  // Empty cells of a level meter on the bar and on brand; the loudest cells must differ from both.
+  vars['--level-off'] = blend(c.onBar, c.bar, 0.2);
+  if (contrast(c.rule, c.onBrand) < 4.5) vars['--level-off-brand'] = blend(c.onBrand, c.brand, 0.2);
+  if (contrast(c.accent, c.brand) < 1.3) vars['--level-hot-brand'] = c.onBrand;
   vars['--select-block'] = c.bar;
   vars['--select-arrow'] = arrow(c.onBar);
 
