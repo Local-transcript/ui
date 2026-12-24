@@ -293,6 +293,9 @@ jobs:
     needs: [prepare, build]
     if: ${{ !cancelled() && needs.prepare.result == 'success' && contains(needs.prepare.outputs.build-matrix, '"windows"') }}
     uses: ./.github/workflows/windows-installer.yml
+    permissions: # TEMPORARY, see windows-installer.yml
+      contents: read
+      actions: read
 
   publish:
     name: Publish ${{ matrix.platform }} release

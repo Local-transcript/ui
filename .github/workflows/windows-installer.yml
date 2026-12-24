@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # TEMPORARY, for the 0.3.1 packages of another run
 
 jobs:
   install:
@@ -24,6 +25,9 @@ jobs:
           - { kind: setup, arch: arm64, runner: windows-11-arm, suffix: '-setup.exe' }
           - { kind: setup, arch: x64, runner: windows-latest, suffix: '-setup.exe', old: '.msi', mode: mixed }
           - { kind: msi, arch: x64, runner: windows-latest, suffix: '.msi', old: '-setup.exe', mode: mixed }
+          # TEMPORARY: over the 0.3.1 packages of run 51687904710.
+          - { kind: setup, arch: x64, runner: windows-latest, suffix: '-setup.exe', mode: inplace, run: '51687904710' }
+          - { kind: setup, arch: arm64, runner: windows-11-arm, suffix: '-setup.exe', mode: inplace, run: '51687904710' }
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -33,7 +37,14 @@ jobs:
         with:
           name: release-windows-${{ matrix.arch }}
           path: new
+      - name: Get 0.3.1
+        if: matrix.run
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ matrix.run }} -R ${{ github.repository }} -n release-windows-${{ matrix.arch }} -D old
       - name: Get 0.2.0
+        if: ${{ !matrix.run }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,13 +53,15 @@ jobs:
         shell: bash
         run: |
           new=$(ls new/*_windows_${{ matrix.arch }}${{ matrix.suffix }})
+          old=old/LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.old || matrix.suffix }}
+          if [ -n "${{ matrix.run }}" ]; then old=$(ls old/*_windows_${{ matrix.arch }}${{ matrix.suffix }}); fi
           node scripts/windows-installer-test.mjs ${{ matrix.kind }} \
-            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.old || matrix.suffix }})" \
+            "$(cygpath -w "$old")" \
             "$(cygpath -w "$new")" ${{ matrix.mode }}
       - name: Installer logs
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: installer-logs-${{ matrix.kind }}-${{ matrix.arch }}${{ matrix.mode }}
+          name: installer-logs-${{ matrix.kind }}-${{ matrix.arch }}${{ matrix.mode }}${{ matrix.run }}
           path: ${{ runner.temp }}/wit-${{ matrix.kind }}/*.log
           if-no-files-found: ignore
