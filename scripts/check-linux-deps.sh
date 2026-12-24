@@ -15,14 +15,18 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK:?}"' EXIT
 fail=0
 
-# newest <file> <prefix>: the highest version of that symbol set the file needs.
+# newest <symbols> <prefix>: the highest version of that symbol set in them.
 newest() {
-  { objdump -T "$1" 2>/dev/null || true; } | { grep -oE "\(?$2_[0-9.]+" || true; } | sed "s/.*$2_//" | sort -uV | tail -1
+  { grep -oE "\(?$2_[0-9.]+" <<<"$1" || true; } | sed "s/.*$2_//" | sort -uV | tail -1
 }
 newer_than() { [ -n "$1" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
 
 mapfile -t packages < <(find "$DIR" -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) | sort)
-[ ${#packages[@]} -gt 0 ] || { echo "::error::No Linux packages under $DIR: nothing was checked."; exit 1; }
+# A release ships all three; a missing one would pass unchecked.
+for kind in deb rpm AppImage; do
+  printf '%s\n' "${packages[@]}" | grep -q "\.$kind$" || { echo "::error::No .$kind package under $DIR."; fail=1; }
+done
+[ "$fail" = 0 ] || exit 1
 
 for package in "${packages[@]}"; do
   name="$(basename "$package")"
@@ -37,8 +41,11 @@ for package in "${packages[@]}"; do
   while IFS= read -r -d '' file; do
     [ "$(head -c 4 "$file" | od -An -tx1 | tr -d ' ')" = 7f454c46 ] || continue
     count=$((count + 1))
-    glibc="$(newest "$file" GLIBC)"
-    glibcxx="$(newest "$file" GLIBCXX)"
+    if ! symbols="$(objdump -T "$file" 2>&1)"; then
+      echo "::error::$name: objdump cannot read ${file#"$out"/}: $(tail -1 <<<"$symbols")"; fail=1; continue
+    fi
+    glibc="$(newest "$symbols" GLIBC)"
+    glibcxx="$(newest "$symbols" GLIBCXX)"
     if newer_than "$glibc" "$MAX_GLIBC"; then
       echo "::error::$name: ${file#"$out"/} needs glibc $glibc, newer than $MAX_GLIBC"; fail=1
     fi
@@ -50,7 +57,7 @@ for package in "${packages[@]}"; do
     program="$(find "$out" -type f -path "*/bin/$bin" | head -1)"
     if [ -z "$program" ]; then echo "::error::$name has no $bin"; fail=1; continue; fi
     if ! "$program" --version; then echo "::error::$name: $bin does not start"; fail=1; fi
-    echo "  $bin needs glibc $(newest "$program" GLIBC)"
+    echo "  $bin needs glibc $(newest "$(objdump -T "$program" 2>/dev/null || true)" GLIBC)"
   done
   echo "== $name: $count programs and libraries checked"
 done

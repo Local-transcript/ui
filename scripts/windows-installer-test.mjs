@@ -2,10 +2,15 @@
 // Install, update and uninstall tests of the Windows installers, for a throwaway
 // GitHub runner: it installs, kills processes and deletes the app's data.
 //
-//   node scripts/windows-installer-test.mjs <setup|msi> <old-installer> <new-installer> [before]
+//   node scripts/windows-installer-test.mjs <setup|msi> <old-installer> <new-installer> [before|wizard|window|appdata|mixed|mixed-before]
 //
 // `before` only records what an update does while the old core runs; it fails
-// only when the test itself cannot run.
+// only when the test itself cannot run. `wizard` runs only the cases that click
+// through the installer and those with a core that never answers.
+// `window` runs only the msi's full wizard while the old window is open.
+// `mixed` installs the old version with the other kind of file (.msi under a new
+// setup.exe, and the reverse): nothing may change. `mixed-before` only records.
+// LT_WAY and LT_LOAD narrow it to one way of running and `idle` or `busy`.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,11 +19,19 @@ import path from 'node:path';
 
 const [kind, OLD, NEW, mode] = process.argv.slice(2);
 if (process.env.CI !== 'true' || process.platform !== 'win32') throw new Error('Runs only on a Windows CI runner.');
-if (!['setup', 'msi'].includes(kind) || !OLD || !NEW) throw new Error('usage: <setup|msi> <old> <new> [before]');
+if (!['setup', 'msi'].includes(kind) || !OLD || !NEW) throw new Error('usage: <setup|msi> <old> <new> [before|wizard]');
 const before = mode === 'before';
+const mixed = mode === 'mixed' || mode === 'mixed-before';
 
 const env = process.env;
-const INSTALL = kind === 'msi' ? path.join(env.ProgramFiles, 'Local Transcribe') : path.join(env.LOCALAPPDATA, 'Local Transcribe');
+// From the file name, as collect-release.mjs writes it. A canary is named
+// 0.3.1-canary.5 and registers as 0.3.1-5 (the msi with a dot).
+const label = /_([^_\\/]+)_windows_/.exec(NEW)?.[1];
+if (!label) throw new Error(`No version in the file name: ${NEW}`);
+const VERSION = label.replace('-canary.', kind === 'msi' ? '.' : '-');
+const kindOf = (file) => (file.toLowerCase().endsWith('.msi') ? 'msi' : 'setup');
+const installDir = (k) => path.join(k === 'msi' ? env.ProgramFiles : env.LOCALAPPDATA, 'Local Transcribe');
+const INSTALL = installDir(kind);
 const DATA = path.join(env.LOCALAPPDATA, 'Local Transcript Core');
 const TMP = path.join(env.RUNNER_TEMP, `wit-${kind}`);
 const PIPE = `\\\\.\\pipe\\local-transcript-core-${env.USERNAME}`;
@@ -46,11 +59,12 @@ let logs = 0;
 let rebootWanted = false; // the msi log of the last install asked for a restart
 function install(file, { busy = false } = {}) {
   const log = path.join(TMP, `msi-${++logs}.log`);
-  const r = kind === 'msi'
+  const msi = kindOf(file) === 'msi';
+  const r = msi
     ? run('msiexec.exe', ['/i', file, '/qn', '/norestart', '/l*v', log])
     : run(file, ['/S']);
   note(`  installer ${path.basename(file)} ${busy ? 'while busy ' : ''}exit code ${r.status}`);
-  if (kind === 'msi' && existsSync(log)) {
+  if (msi && existsSync(log)) {
     const text = readFileSync(log, 'utf16le');
     rebootWanted = /Must reboot to complete/i.test(text);
     const lines = text.split(/\r?\n/).filter((l) => /in use|reboot|restart manager|RmShutdown|LtStopCore|Local Transcribe is|return value 3|Error 1[0-9]{3}/i.test(l));
@@ -62,9 +76,10 @@ function install(file, { busy = false } = {}) {
 const registered = () => ps(`Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Local Transcribe' | ForEach-Object { "$($_.PSChildName)|$($_.DisplayVersion)" }`)
   .split(/\r?\n/).filter(Boolean).map((l) => { const [key, version] = l.split('|'); return { key, version }; });
 
-function uninstall() {
-  if (kind === 'msi') {
-    const found = registered()[0];
+function uninstall(of = kind) {
+  const INSTALL = installDir(of);
+  if (of === 'msi') {
+    const found = registered().find((r) => r.key.startsWith('{'));
     if (!found) return 0;
     return run('msiexec.exe', ['/x', found.key, '/qn', '/norestart', '/l*v', path.join(TMP, `msi-${++logs}.log`)]).status;
   }
@@ -85,12 +100,12 @@ function files(dir, out = []) {
 }
 const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 const PROGRAMS = ['local-transcribe.exe', 'ltcd.exe', 'ltc.exe', 'lt-whisper.exe'];
-const hashes = () => Object.fromEntries(PROGRAMS.map((n) => [n, existsSync(path.join(INSTALL, n)) ? sha(path.join(INSTALL, n)) : null]));
+const hashes = (dir = INSTALL) => Object.fromEntries(PROGRAMS.map((n) => [n, existsSync(path.join(dir, n)) ? sha(path.join(dir, n)) : null]));
 
 /** The programs a package carries, unpacked without installing it. */
 function packed(file) {
   const dir = path.join(TMP, `packed-${++logs}`);
-  if (kind === 'msi') run('msiexec.exe', ['/a', file, '/qn', `TARGETDIR=${dir}`]);
+  if (kindOf(file) === 'msi') run('msiexec.exe', ['/a', file, '/qn', `TARGETDIR=${dir}`]);
   else run('C:\\Program Files\\7-Zip\\7z.exe', ['x', '-y', `-o${dir}`, file]);
   const all = files(dir);
   return Object.fromEntries(PROGRAMS.map((n) => {
@@ -133,8 +148,8 @@ const answers = async () => { try { return await rpc('core.status'); } catch { r
 const fakeEngine = path.join(TMP, 'whisper-cli.bat');
 writeFileSync(fakeEngine, '@echo off\r\nif "%~1"=="--version" (echo fake 1.0& exit /b 0)\r\nping -n 900 127.0.0.1 >nul\r\n');
 
-async function startCore() {
-  const child = spawn(path.join(INSTALL, 'ltcd.exe'), [], {
+async function startCore(dir = INSTALL) {
+  const child = spawn(path.join(dir, 'ltcd.exe'), [], {
     detached: true, stdio: 'ignore', cwd: env.RUNNER_TEMP,
     env: { ...env, WHISPER_CLI_PATH: fakeEngine },
   });
@@ -253,11 +268,556 @@ async function updateOverRunningCore(busy, expected) {
   return { status, old, data, code, alive, now };
 }
 
+// ---- the installer's windows, clicked the way a person does ----
+const clicker = path.join(TMP, 'wizard.ps1');
+writeFileSync(clicker, `param([string]$names, [string]$click = '', [string]$how = '')
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Name Ui -Namespace '' -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint f); [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h); [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);'
+$ids = @(Get-Process -Name ($names -split ',') -ErrorAction SilentlyContinue | ForEach-Object Id)
+$any = [Windows.Automation.Condition]::TrueCondition
+$buttons = @()
+foreach ($w in [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $any)) {
+  if ($ids -notcontains $w.Current.ProcessId) { continue }
+  foreach ($e in $w.FindAll([Windows.Automation.TreeScope]::Subtree, $any)) {
+    $n = $e.Current.Name
+    if (-not $n) { continue }
+    "text $($n -replace '\\s+', ' ')"
+    if ($e.Current.IsEnabled -and $e.Current.NativeWindowHandle) { $buttons += $e }
+  }
+}
+if ($click) {
+  foreach ($p in $click -split ',') {
+    $hit = $buttons | Where-Object { ($_.Current.ClassName -like '*Button*') -and (($_.Current.Name -replace '&', '') -match "^$p( >)?$") } | Select-Object -First 1
+    if (-not $hit) { continue }
+    $h = [IntPtr]$hit.Current.NativeWindowHandle
+    # A message box takes BM_CLICK only while it is the active window.
+    [void][Ui]::SetForegroundWindow([Ui]::GetAncestor($h, 2))
+    # BM_CLICK, or what a click sends to the dialog (WM_COMMAND) when that did nothing.
+    if ($how -eq 'command') { [void][Ui]::PostMessage([Ui]::GetParent($h), 0x0111, [IntPtr][Ui]::GetDlgCtrlID($h), $h) }
+    else { [void][Ui]::PostMessage($h, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) }
+    "clicked $($hit.Current.Name)"
+    break
+  }
+}`);
+
+const FORWARD = 'OK,Next,Install,Uninstall,Close,Finish';
+const running = []; // wizards still open, so a failed scenario cannot leave one behind
+
+/** Starts an installer with its windows, and clicks in them on request. */
+function wizard(args = []) {
+  // A setup.exe over an msi install may start msiexec, with windows of its own.
+  const names = kind === 'msi' ? 'msiexec' : `${path.basename(NEW, '.exe')},uninstall${mixed ? ',msiexec' : ''}`;
+  const child = kind === 'msi'
+    // Full interface, as on a double click: /passive and /qn show no messages at all.
+    ? spawn('msiexec.exe', ['/i', NEW, '/norestart', ...args], { stdio: 'ignore' })
+    : spawn(NEW, args, { stdio: 'ignore' });
+  const w = { code: null, seen: new Set() };
+  running.push(child);
+  child.on('exit', (c) => { w.code = c; });
+  w.look = async (click = '', how = '') => {
+    await sleep(1000); // also lets the exit event of the installer arrive
+    const out = run('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clicker, names, click, how]);
+    const lines = out.stdout.split(/\r?\n/);
+    for (const l of lines.filter((l) => l.startsWith('clicked '))) note(`    ${l}`);
+    const texts = lines.filter((l) => l.startsWith('text ')).map((l) => l.slice(5));
+    for (const t of texts.filter((t) => t.length > 25)) {
+      if (!w.seen.has(t)) note(`    shows: ${t.slice(0, 300)}`);
+      w.seen.add(t);
+    }
+    return { text: texts.join('\n'), clicked: lines.find((l) => l.startsWith('clicked ')), errors: out.stderr };
+  };
+  /** Clicks `click` until a window shows `pattern`; does not click on that window. */
+  w.until = async (pattern, click = 'OK', tries = 30) => {
+    for (let i = 0; i < tries && w.code === null; i++) {
+      const r = await w.look();
+      if (pattern.test(r.text)) return r.text;
+      if (r.text) await w.look(click);
+    }
+    return null;
+  };
+  /** Clicks forward until the installer ends or nothing can be clicked any more. */
+  w.finish = async (click = FORWARD) => {
+    let idle = 0, last, same = 0;
+    for (let i = 0; i < 60 && w.code === null && idle < 15 && same < 8; i++) {
+      const r = await w.look(click, same >= 2 ? 'command' : '');
+      idle = r.clicked ? 0 : idle + 1;
+      same = r.clicked && r.clicked === last ? same + 1 : 0;
+      last = r.clicked;
+    }
+    if (w.code === null) {
+      note('    the installer is still open: closing it');
+      console.log(ps(`Get-Process | Where-Object { $_.Name -like '*setup*' -or $_.Name -in 'uninstall','msiexec','local-transcribe' } | ForEach-Object { "$($_.Name) $($_.Id) '$($_.MainWindowTitle)'" }`));
+      run('taskkill.exe', ['/F', '/T', '/IM', kind === 'msi' ? 'msiexec.exe' : path.basename(NEW)]);
+      await sleep(2000);
+    }
+    note(`    installer exit code ${w.code}`);
+  };
+  w.said = (pattern) => [...w.seen].find((t) => pattern.test(t));
+  return w;
+}
+const FIRST_PAGE = /Welcome|Setup Wizard/i;
+const BUSY = /recording or transcribing/i;
+
+// ---- the 0.2.0 window, asked to call its core the way its own buttons do ----
+const DEBUG_PORT = 9223;
+// The runner is elevated, and WebView2 then takes extra arguments only from the
+// machine-wide policy.
+function allowDebugging() {
+  ps(`$k = 'HKLM:\\Software\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'; New-Item $k -Force | Out-Null; Set-ItemProperty $k 'local-transcribe.exe' '--remote-debugging-port=${DEBUG_PORT}'`);
+}
+function openApp(dir = INSTALL) {
+  allowDebugging();
+  spawn(path.join(dir, 'local-transcribe.exe'), [], {
+    detached: true, stdio: 'ignore',
+    env: { ...env, WHISPER_CLI_PATH: fakeEngine },
+  }).unref();
+}
+/** `{ ok }` or `{ err }` from the window's own `core_call`; `{ closed }` when there is no window. */
+async function windowCall(method, params = {}) {
+  let pages;
+  try {
+    pages = await (await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/list`, { signal: AbortSignal.timeout(5000) })).json();
+  } catch (e) { return { closed: e.cause?.code ?? e.message }; }
+  const page = pages.find((p) => p.type === 'page');
+  if (!page) return { closed: 'no page' };
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  try {
+    return await new Promise((resolve) => {
+      setTimeout(() => resolve({ err: 'no answer in 30 s' }), 30_000).unref();
+      socket.onerror = (e) => resolve({ closed: e.message ?? 'socket error' });
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: {
+        awaitPromise: true, returnByValue: true,
+        expression: `window.__TAURI_INTERNALS__.invoke('core_call', ${JSON.stringify({ method, params })}).then((v) => ({ ok: v ?? null }), (e) => ({ err: String(e) }))`,
+      } }));
+      socket.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.id === 1) resolve(msg.result?.result?.value ?? { err: m.data }); };
+    });
+  } finally { socket.close(); }
+}
+
+/**
+ * As a person who clicks a second time: after its core was stopped, the 0.2.0
+ * window never gets an answer to its first call, and the next one starts it again.
+ */
+async function windowCallTwice(method, params) {
+  const first = await windowCall(method, params);
+  if (first.err !== 'no answer in 30 s') return first;
+  note(`    ${method}: ${first.err}, asking again`);
+  return windowCall(method, params);
+}
+
+/** 0.2.0 installed, its window open and connected to the core it started. */
+async function oldWithWindow() {
+  await clean();
+  if (install(OLD) !== 0) throw new Error('Old installer failed');
+  openApp();
+  let call = {};
+  for (let i = 0; i < 60 && !call.ok; i++) { await sleep(500); call = await windowCall('core.status'); }
+  if (!call.ok) console.log(ps(`Get-CimInstance Win32_Process | Where-Object Name -in 'local-transcribe.exe','msedgewebview2.exe','ltcd.exe' | ForEach-Object { "$($_.Name) $($_.ProcessId) $($_.CommandLine)" }; netstat -ano | Select-String LISTENING | Select-String 127.0.0.1; reg query HKLM\\Software\\Policies\\Microsoft\\Edge\\WebView2 /s`));
+  if (!call.ok) throw new Error(`The 0.2.0 window could not be asked to call its core: ${JSON.stringify(call)}`);
+  await seed();
+  return { old: hashes(), data: await snapshot() };
+}
+
+/**
+ * The 0.2.0 service sometimes misses a stop request. Here its ltc.exe loses the
+ * first one for certain: a stand-in that says yes and does nothing, once.
+ */
+async function lostStopRequest(expected) {
+  await scenario('Silent update when the first stop request to the 0.2.0 core is lost', async () => {
+    const status = await freshOld();
+    const ltc = path.join(INSTALL, 'ltc.exe'), real = path.join(INSTALL, 'ltc-real.exe'), lost = path.join(TMP, 'stop-lost');
+    rmSync(lost, { force: true });
+    renameSync(ltc, real);
+    const source = `using System; using System.Diagnostics; using System.IO; class Ltc { static int Main(string[] a) {
+      if (!File.Exists(@"${lost}")) { File.WriteAllText(@"${lost}", ""); return 0; }
+      var p = Process.Start(new ProcessStartInfo(@"${real}", String.Join(" ", a)) { UseShellExecute = false });
+      p.WaitForExit(); return p.ExitCode; } }`;
+    ps(`Add-Type -OutputType ConsoleApplication -OutputAssembly '${ltc}' -TypeDefinition @'\n${source}\n'@`);
+    const r = kind === 'msi' ? await timed('msiexec.exe', ['/i', NEW, '/qn', '/norestart']) : await timed(NEW, ['/S']);
+    check('the stand-in lost a request', existsSync(lost));
+    check('the update goes through', r.code === 0, `exit ${r.code}`);
+    check('the old core was stopped', !pids().includes(status.pid));
+    check('every program is the new one', same(hashes(), expected), differing(hashes(), expected));
+  });
+}
+
+/** A second installer says that another one is open, not that the app is running. */
+async function setupOpenedTwice(expected) {
+  await scenario('A second setup.exe while the first is open', async () => {
+    await freshOld();
+    const start = { old: hashes() };
+    const first = wizard();
+    check('the first one reaches its first page', !!(await first.until(FIRST_PAGE)));
+    const second = await timed(NEW, ['/S']);
+    check('the second one is refused at once', second.code === 10 && second.seconds < 15, `exit ${second.code}, ${second.seconds} s`);
+    await first.finish();
+    await outcome(first, start, expected, 'new');
+  });
+}
+
+/** What "Delete the application data" deletes, ticked in the middle of an update. Records only. */
+async function tickDeleteAppData() {
+  await scenario('Full wizard over 0.2.0, uninstalling first with "Delete the application data" ticked', async () => {
+    await clean();
+    if (install(OLD) !== 0) throw new Error('Old installer failed');
+    await startCore();
+    await seed();
+    killAll();
+    // What a version before 0.2.0 kept, and 0.2.0 has not moved over.
+    const roaming = path.join(env.APPDATA, 'io.localtranscribe.app'), local = path.join(env.LOCALAPPDATA, 'io.localtranscribe.app');
+    for (const [dir, file] of [[roaming, 'recordings/meetings/old-meeting/000000.wav'], [roaming, 'settings.json'], [local, 'EBWebView/Default/IndexedDB/old-transcripts']]) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      writeFileSync(path.join(dir, file), '{}');
+    }
+    const places = { 'pre-0.2.0 audio and settings': roaming, 'window storage (pre-0.2.0 transcripts)': local, 'meetings kept by 0.2.0': DATA, 'speech models': path.join(env.LOCALAPPDATA, 'Local Transcribe', 'models') };
+    const list = (label) => { for (const [name, dir] of Object.entries(places)) note(`    ${label}: ${name}: ${files(dir).length} files in ${dir}`); };
+    list('before');
+    const w = wizard();
+    const page = await w.until(/Delete the application data/i, 'OK,Next');
+    check('the old uninstaller offers the tick during an update', !!page);
+    await w.look('Delete the application data');
+    await w.finish('OK,Next,Uninstall,Install,Close');
+    await sleep(3000);
+    list('after');
+    note(`    registered: ${registered().map((r) => r.version).join(', ') || 'none'}`);
+  });
+}
+
+/** Never half an app: either all of 0.3.0, or all of 0.2.0 untouched. */
+async function outcome(w, start, expected, want) {
+  await sleep(3000);
+  const now = hashes();
+  const versions = registered().map((r) => r.version).join(', ') || 'none';
+  const missing = PROGRAMS.filter((n) => !now[n]);
+  note(`    afterwards: registered ${versions}; missing programs: ${missing.join(', ') || 'none'}; ltcd running: ${pids().length}`);
+  const isNew = same(now, expected) && versions === VERSION;
+  const isOld = same(now, start.old) && versions === '0.2.0';
+  check('the app is complete (not half removed)', isNew || isOld, isNew ? `all ${VERSION}` : isOld ? 'all 0.2.0' : `missing ${missing.join(', ')}`);
+  const claim = w.said(/nothing was changed/i);
+  if (claim) check('"nothing was changed" is true', isOld, claim);
+  if (want === 'new') check(`${VERSION} is installed`, isNew && w.code === 0, `exit ${w.code}`);
+  if (want === 'old') check('0.2.0 is left as it was', isOld);
+  if (!(await answers())) await startCore();
+  check('meetings and settings are unchanged', (await rpc('db.getAll', { store: 'meetings' })).length === 2
+    && (await rpc('db.get', { store: 'meetings', key: 'ci-kept' })).title === 'Spotkanie ci-kept żółć');
+}
+
+async function scenario(title, body) {
+  note(`\n### ${title}`);
+  try { await body(); } catch (e) { check('the scenario ran', false, e.message); }
+  for (const c of running.splice(0)) if (c.exitCode === null) run('taskkill.exe', ['/F', '/T', '/PID', String(c.pid)]);
+}
+
+async function setupWizard(expected) {
+  await scenario('Full wizard over 0.2.0; its window calls the core after the first page', async () => {
+    const start = await oldWithWindow();
+    const w = wizard();
+    check('the wizard reaches its first page', !!(await w.until(FIRST_PAGE)));
+    note(`    window asked for core.status: ${JSON.stringify(await windowCallTwice('core.status')).slice(0, 120)}; ltcd running: ${pids().length}`);
+    await w.finish();
+    await outcome(w, start, expected, 'new');
+  });
+
+  await scenario('Full wizard over 0.2.0; a transcription is asked for while it is open', async () => {
+    const start = await oldWithWindow();
+    const w = wizard();
+    check('the wizard reaches its first page', !!(await w.until(FIRST_PAGE)));
+    let call = await windowCall('transcription.start', { meetingId: 'ci-busy' });
+    if (call.closed) {
+      note('    the window was closed by setup; the person opens it again');
+      openApp();
+      await sleep(8000);
+      call = await windowCall('transcription.start', { meetingId: 'ci-busy' });
+    }
+    await sleep(2000);
+    note(`    transcription asked for in the window: ${JSON.stringify(call).slice(0, 300)}`);
+    const busy = (await answers())?.busy === true;
+    note(`    core busy: ${busy}`);
+    await w.finish();
+    await outcome(w, start, expected, busy ? 'old' : 'new');
+  });
+
+  await scenario('A transcription starts while setup asks to close the 0.2.0 window', async () => {
+    const start = await oldWithWindow();
+    const w = wizard();
+    const asked = await w.until(/is running|OK to kill/i, '');
+    check('setup asks before it closes the window', !!asked);
+    if (!asked) return;
+    const call = await windowCallTwice('transcription.start', { meetingId: 'ci-busy' });
+    await sleep(2000);
+    note(`    transcription asked for in the window: ${JSON.stringify(call).slice(0, 200)}`);
+    await w.finish('OK');
+    check('a plain message says it is busy', !!w.said(BUSY));
+    check('the core is still running and busy', (await answers())?.busy === true);
+    await outcome(w, start, expected, 'old');
+  });
+
+  await scenario('The person says no to closing the 0.2.0 window', async () => {
+    const start = await oldWithWindow();
+    const w = wizard();
+    const asked = await w.until(/is running|OK to kill/i, '');
+    check('setup asks before it closes the window', !!asked);
+    if (!asked) return;
+    await w.look('Cancel');
+    await w.finish('OK');
+    check('the window stays open', pids('local-transcribe.exe').length > 0);
+    await outcome(w, start, expected, 'old');
+  });
+
+  await scenario('Full wizard over 0.3.0, choosing to uninstall first', async () => {
+    await clean();
+    if (install(NEW) !== 0) throw new Error('New installer failed');
+    await startCore();
+    await seed();
+    openApp();
+    await sleep(8000);
+    const w = wizard();
+    const page = await w.until(/already installed/i, 'OK,Next');
+    check('the wizard reaches the page about the installed copy', !!page);
+    await w.look('Uninstall Local Transcribe');
+    await w.finish();
+    await outcome(w, { old: expected }, expected, 'new');
+  });
+}
+
+// ---- the old version from one kind of file, the new one from the other ----
+/** Everything either kind of installer may have left behind. */
+async function cleanBoth() {
+  killAll();
+  await sleep(1500);
+  uninstall('msi');
+  uninstall('setup');
+  // The folder the last install chose; an msi takes it over.
+  ps(`Remove-Item 'HKCU:\\Software\\GrzeskoByte\\Local Transcribe','HKLM:\\Software\\GrzeskoByte\\Local Transcribe' -Recurse -Force -ErrorAction SilentlyContinue`);
+  const gone = { recursive: true, force: true, maxRetries: 20, retryDelay: 500 };
+  for (const dir of [installDir('msi'), installDir('setup'), DATA]) rmSync(dir, gone);
+}
+
+const entries = () => ps(`Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*,HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Local Transcribe' | ForEach-Object { "$(($_.PSPath -split '::')[1] -replace '\\\\.*') $($_.DisplayVersion) at $($_.InstallLocation)" }`).split(/\r?\n/).filter(Boolean);
+const services = () => ps(`Get-CimInstance Win32_Process -Filter "Name='ltcd.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ExecutablePath)" }`).split(/\r?\n/).filter(Boolean);
+/** Files Windows will only replace or delete at the next start. */
+const pending = () => ps(`(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager' -ErrorAction SilentlyContinue).PendingFileRenameOperations`).split(/\r?\n/).filter((l) => /Local Transcribe|ltcd|ltc\.exe|\.rbf/i.test(l));
+const restartEvents = (since) => ps(`Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='MsiInstaller'; StartTime=[DateTimeOffset]::FromUnixTimeMilliseconds(${since}).LocalDateTime} -ErrorAction SilentlyContinue | Where-Object { $_.Id -in 1038,1033,1034 } | ForEach-Object { "$($_.Id) $($_.Message -replace '\s+',' ')" }`).split(/\r?\n/).filter(Boolean);
+
+/** Clicks an installer forward the way a person in a hurry would, until it ends. */
+async function drive(w) {
+  let idle = 0, clicks = 0;
+  for (let i = 0; i < 60 && w.code === null && idle < 20; i++) {
+    const r = await w.look();
+    if (/unable to uninstall/i.test(r.text)) { await w.look('OK'); break; }
+    const restart = /restart your (system|computer) for|restart now/i.test(r.text);
+    const hit = r.text ? await w.look(restart ? 'No' : `Yes,${FORWARD}`, clicks > 6 ? 'command' : '') : r;
+    idle = hit.clicked ? 0 : idle + 1;
+    if (hit.clicked) clicks++;
+  }
+}
+
+async function mixedUpdate(way, load, expected, oldPacked) {
+  const oldKind = kindOf(OLD), oldDir = installDir(oldKind);
+  note(`\n### ${path.basename(NEW)} (${way}) over 0.2.0 from ${path.basename(OLD)}, ${load}`);
+  await cleanBoth();
+  if (install(OLD) !== 0) throw new Error('Old installer failed');
+  let status;
+  if (load === 'window open') {
+    openApp(oldDir);
+    for (let i = 0; i < 100 && !(status = await answers()); i++) await sleep(300);
+    if (!status) throw new Error('The 0.2.0 window did not start its core');
+    await sleep(3000);
+  } else status = await startCore(oldDir);
+  await seed();
+  if (load === 'busy') await makeBusy();
+  const data = await snapshot();
+  const old = hashes(oldDir);
+  note(`  before: ${entries().join('; ')}; ltcd ${services().join('; ')}`);
+
+  const since = Date.now();
+  let w = null, code;
+  if (way === '/S' || way === '/qn') {
+    code = (kind === 'msi' ? await timed('msiexec.exe', ['/i', NEW, '/qn', '/norestart']) : await timed(NEW, ['/S'])).code;
+  } else {
+    w = wizard(way === 'wizard' ? [] : [way]);
+    await drive(w);
+    code = w.code;
+    if (code === null) note('  the installer is still open: closing it');
+    run('taskkill.exe', ['/F', '/T', '/IM', kind === 'msi' ? 'msiexec.exe' : path.basename(NEW)]);
+  }
+  await sleep(5000);
+
+  note(`  installer exit code: ${code ?? 'did not end by itself'}`);
+  for (const k of ['msi', 'setup']) {
+    const h = hashes(installDir(k));
+    const of = (n) => (!h[n] ? 'missing' : h[n] === expected[n] ? 'new' : h[n] === oldPacked[n] || h[n] === old[n] ? 'old' : 'other');
+    note(`  ${installDir(k)} (${files(installDir(k)).length} files): ${PROGRAMS.map((n) => `${n} ${of(n)}`).join(', ')}`);
+  }
+  note(`  Windows lists: ${entries().join('; ') || 'nothing'}`);
+  note(`  ltcd running: ${services().join('; ') || 'none'}; the old one (${status.pid}) ${pids().includes(status.pid) ? 'is still there' : 'is gone'}`);
+  note(`  app window running: ${pids('local-transcribe.exe').length > 0}`);
+  note(`  waiting for a restart: ${pending().join(' | ') || 'no file'}; installer events: ${restartEvents(since).join(' | ') || 'none'}`);
+  if (mode === 'mixed-before') return;
+
+  check('the installer ends with an error', code !== null && code !== 'hung' && code !== 0 && code !== 3010, `exit ${code}`);
+  check('0.2.0 is left as it was', PROGRAMS.every((n) => hashes(oldDir)[n] === old[n]), differing(hashes(oldDir), old));
+  check('nothing was put in the other folder', PROGRAMS.every((n) => !hashes(installDir(kind))[n]));
+  check('it is listed once, as 0.2.0', registered().length === 1 && registered()[0].version === '0.2.0', entries().join('; '));
+  check('the old core was not stopped', pids().includes(status.pid));
+  check('no file waits for a restart', pending().length === 0);
+  // Windows Installer shows no message with /passive.
+  if (w && way !== '/passive') {
+    const said = w.said(/nothing was changed/i);
+    check('a sentence says which file to use', !!said && /\.msi|setup\.exe/i.test(said), said);
+    check('nothing is asked before the refusal', !w.said(/is running|OK to kill|already installed/i));
+  }
+  if (load === 'window open') check('the window stays open', pids('local-transcribe.exe').length > 0);
+  check('meetings and settings are unchanged', (await snapshot()) === data);
+}
+
+async function mixedUpdates(expected) {
+  const oldPacked = packed(OLD);
+  const ways = env.LT_WAY ? [env.LT_WAY] : kind === 'msi' ? ['wizard', '/passive', '/qn'] : ['wizard', '/P', '/S'];
+  const loads = env.LT_LOAD ? [env.LT_LOAD] : ['idle', 'busy', 'window open'];
+  for (const way of ways) {
+    for (const load of loads) {
+      try { await mixedUpdate(way, load, expected, oldPacked); }
+      catch (e) { check(`${way}, ${load}: the scenario ran`, false, e.message); }
+      for (const c of running.splice(0)) if (c.exitCode === null) run('taskkill.exe', ['/F', '/T', '/PID', String(c.pid)]);
+    }
+  }
+  await cleanBoth();
+}
+
+/** 0.2.0's window is open and nobody closes it: the msi's own pages, start to end. */
+async function msiWindowOpen(expected) {
+  await scenario('Full msi wizard over 0.2.0 while its window is open', async () => {
+    const start = await oldWithWindow();
+    const w = wizard();
+    check('the wizard reaches its first page', !!(await w.until(FIRST_PAGE)));
+    await drive(w);
+    check('the person is asked before the window is closed', !!w.said(/Choose OK to close it/i));
+    await sleep(3000);
+    note(`    restart: ${pending().join(' | ') || 'no file waits'}; app running: ${pids('local-transcribe.exe').length > 0}`);
+    check('no file waits for a restart', pending().length === 0);
+    await outcome(w, start, expected, 'new');
+  });
+}
+
+async function msiWizard(expected) {
+  await msiWindowOpen(expected);
+
+  await scenario('The person says no to closing the 0.2.0 window (msi)', async () => {
+    const start = await oldWithWindow();
+    const w = wizard();
+    const asked = await w.until(/Choose OK to close it/i, 'OK,Next,Install');
+    check('the msi asks before it closes the window', !!asked);
+    if (!asked) return;
+    await w.look('Cancel');
+    await w.finish('Finish,Close');
+    check('the window stays open', pids('local-transcribe.exe').length > 0);
+    await outcome(w, start, expected, 'old');
+  });
+  await scenario('A transcription starts while the msi wizard is open', async () => {
+    const status = await freshOld();
+    const start = { old: hashes() };
+    const w = wizard();
+    check('the wizard reaches its first page', !!(await w.until(FIRST_PAGE)));
+    await makeBusy();
+    await w.finish('OK,Next,Install,Finish');
+    check('a plain message says it is busy', !!w.said(BUSY));
+    check('the busy core was not stopped', pids().includes(status.pid));
+    await outcome(w, start, expected, 'old');
+  });
+}
+
+// ---- a core that takes a request and never answers ----
+/** Freezes the process: its pipe still takes a connection, nothing ever reads it. */
+function freeze(pid, call = 'NtSuspendProcess') {
+  ps(`Add-Type -Name Nt -Namespace '' -MemberDefinition '[DllImport("ntdll.dll")] public static extern int ${call}(IntPtr h);'; [void][Nt]::${call}((Get-Process -Id ${pid}).Handle)`);
+}
+const thaw = (pid) => freeze(pid, 'NtResumeProcess');
+
+/** How a silent installer ends, or `hung` when it is still there after two minutes. */
+async function timed(exe, args, opts = {}) {
+  const t = Date.now();
+  const child = spawn(exe, args, { stdio: 'ignore', ...opts });
+  const code = await new Promise((resolve) => {
+    child.on('exit', resolve);
+    setTimeout(() => resolve('hung'), 120_000).unref();
+  });
+  if (code === 'hung') run('taskkill.exe', ['/F', '/T', '/PID', String(child.pid)]);
+  const seconds = Math.round((Date.now() - t) / 1000);
+  note(`    exit ${code} after ${seconds} s`);
+  return { code, seconds };
+}
+
+async function neverAnswers(expected) {
+  await scenario('Silent update while the 0.2.0 core never answers', async () => {
+    const status = await freshOld();
+    const old = hashes();
+    freeze(status.pid);
+    const r = kind === 'msi' ? await timed('msiexec.exe', ['/i', NEW, '/qn', '/norestart']) : await timed(NEW, ['/S']);
+    if (kind === 'msi' && r.code === 'hung') run('taskkill.exe', ['/F', '/IM', 'ltc.exe']);
+    await sleep(2000);
+    check('the installer gives up with an error in under 90 s', r.code !== 'hung' && r.code !== 0 && r.code !== 3010 && r.seconds < 90, `exit ${r.code}, ${r.seconds} s`);
+    check('nothing was changed', same(hashes(), old) && registered().map((x) => x.version).join() === '0.2.0', differing(hashes(), old));
+    check('no ltc is left behind', pids('ltc.exe').length === 0);
+    thaw(status.pid);
+    check('the old core is still there', pids().includes(status.pid));
+  });
+
+  await scenario('A person updates while the 0.2.0 core never answers', async () => {
+    const status = await freshOld();
+    const start = { old: hashes() };
+    freeze(status.pid);
+    const w = wizard(kind === 'msi' ? [] : ['/P']);
+    // The page stays without buttons for the whole time limit: wait for the message.
+    await w.until(/not answering/i, 'OK,Next,Install', 40);
+    await w.finish('OK,Next,Install,Finish');
+    check('a plain message says it is not answering', !!w.said(/not answering/i));
+    thaw(status.pid);
+    await outcome(w, start, expected, 'old');
+  });
+
+  await scenario('Uninstall of 0.3.0 while its core never answers', async () => {
+    await clean();
+    if (install(NEW) !== 0) throw new Error('New installer failed');
+    const status = await startCore();
+    freeze(status.pid);
+    const key = registered()[0]?.key;
+    const r = kind === 'msi'
+      ? await timed('msiexec.exe', ['/x', key, '/qn', '/norestart'])
+      : await timed(path.join(INSTALL, 'uninstall.exe'), ['/S', `_?=${INSTALL}`], { windowsVerbatimArguments: true });
+    if (kind === 'msi' && r.code === 'hung') run('taskkill.exe', ['/F', '/IM', 'ltc.exe']);
+    check('the uninstaller gives up with an error in under 90 s', r.code !== 'hung' && r.code !== 0 && r.code !== 3010 && r.seconds < 90, `exit ${r.code}, ${r.seconds} s`);
+    check('the programs are still installed', same(hashes(), expected), differing(hashes(), expected));
+    thaw(status.pid);
+  });
+}
+
+async function withWindows(expected) {
+  await (kind === 'msi' ? msiWizard(expected) : setupWizard(expected));
+  if (kind === 'setup') await setupOpenedTwice(expected);
+  await lostStopRequest(expected);
+  await neverAnswers(expected);
+}
+
 async function main() {
   const expected = packed(NEW);
   if (PROGRAMS.some((n) => !expected[n])) throw new Error(`Could not unpack every program: ${JSON.stringify(expected)}`);
   note(`## ${kind}: ${path.basename(OLD)} → ${path.basename(NEW)}${before ? ' (before the fix)' : ''}`);
 
+  if (mode === 'appdata') {
+    await tickDeleteAppData();
+    await clean();
+    return;
+  }
+  if (mode === 'window') {
+    await msiWindowOpen(expected);
+    await clean();
+    return;
+  }
+  if (mixed) {
+    await mixedUpdates(expected);
+    return;
+  }
   if (before) {
     for (const busy of [false, true]) {
       await updateOverRunningCore(busy, expected);
@@ -266,6 +826,11 @@ async function main() {
       note(`  core answering afterwards: ${s ? `pid ${s.pid}, busy ${s.busy}` : 'no'}`);
       note(`  ltcd processes afterwards: ${u.replace(/\r?\n/g, '; ') || 'none'}`);
     }
+    await clean();
+    return;
+  }
+  if (mode === 'wizard') {
+    await withWindows(expected);
     await clean();
     return;
   }
@@ -297,7 +862,8 @@ async function main() {
   check('update while the core runs idle exits 0 (no restart asked)', u.code === 0, `exit ${u.code}`);
   check('the old core was stopped', !u.alive);
   check('every program is the new one', same(u.now, expected), differing(u.now, expected));
-  check('only one copy is registered, as 0.3.0', registered().length === 1 && registered()[0].version === '0.3.0');
+  check(`only one copy is registered, as ${VERSION}`, registered().length === 1 && registered()[0].version === VERSION,
+    registered().map((r) => r.version).join(', '));
   s = await startCore();
   check('the new core answers', !!s, `pid ${s.pid}`);
   check('meetings and settings from 0.2.0 are unchanged', (await snapshot()) === u.data);
@@ -346,6 +912,7 @@ async function main() {
   } catch (e) {
     note(`NOT RUN: recording on this machine (${e.message})`);
   }
+  await withWindows(expected);
   await clean();
 
   await withoutVcRuntime();

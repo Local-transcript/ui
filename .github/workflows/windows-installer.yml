@@ -1,8 +1,9 @@
 name: Windows installer tests
 
 # Called by release.yml with the packages that run just built: clean install,
-# update over 0.2.0 (core idle and busy), uninstall, and a PC without the Visual
-# C++ runtime.
+# update over 0.2.0 (core idle, busy, and never answering; silently and through
+# the wizard), uninstall, and a PC without the Visual C++ runtime. `mixed`: 0.2.0
+# from the other kind of file, where nothing may change.
 on:
   workflow_call:
 
@@ -11,9 +12,9 @@ permissions:
 
 jobs:
   install:
-    name: ${{ matrix.kind }} ${{ matrix.arch }}
+    name: ${{ matrix.kind }} ${{ matrix.arch }} ${{ matrix.mode }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 75 # clicking through the wizard is slow on the arm64 machines
     strategy:
       fail-fast: false
       matrix:
@@ -21,8 +22,13 @@ jobs:
           - { kind: setup, arch: x64, runner: windows-latest, suffix: '-setup.exe' }
           - { kind: msi, arch: x64, runner: windows-latest, suffix: '.msi' }
           - { kind: setup, arch: arm64, runner: windows-11-arm, suffix: '-setup.exe' }
+          - { kind: setup, arch: x64, runner: windows-latest, suffix: '-setup.exe', old: '.msi', mode: mixed }
+          - { kind: msi, arch: x64, runner: windows-latest, suffix: '.msi', old: '-setup.exe', mode: mixed }
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22 # WebSocket, for asking the app's window to call its core
       - uses: actions/download-artifact@v6
         with:
           name: release-windows-${{ matrix.arch }}
@@ -31,18 +37,18 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.suffix }}' -D old
+        run: gh release download v0.2.0-windows -p 'LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.old || matrix.suffix }}' -D old
       - name: Install, update, uninstall
         shell: bash
         run: |
           new=$(ls new/*_windows_${{ matrix.arch }}${{ matrix.suffix }})
           node scripts/windows-installer-test.mjs ${{ matrix.kind }} \
-            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.suffix }})" \
-            "$(cygpath -w "$new")"
+            "$(cygpath -w old/LocalTranscriber_0.2.0_windows_${{ matrix.arch }}${{ matrix.old || matrix.suffix }})" \
+            "$(cygpath -w "$new")" ${{ matrix.mode }}
       - name: Installer logs
         if: failure()
         uses: actions/upload-artifact@v6
         with:
-          name: installer-logs-${{ matrix.kind }}-${{ matrix.arch }}
+          name: installer-logs-${{ matrix.kind }}-${{ matrix.arch }}${{ matrix.mode }}
           path: ${{ runner.temp }}/wit-${{ matrix.kind }}/*.log
           if-no-files-found: ignore
