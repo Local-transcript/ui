@@ -22,7 +22,7 @@ Private, on-device meeting recorder and transcriber. Your audio stays on your co
 
 ### Updating from 0.2.0
 
-- **Use the same kind of file as last time, `.exe` or `.msi`.** If you installed 0.2.0 only for yourself and Windows did not ask for administrator permission, it was the `.exe`. The other kind changes nothing: it shows a message, or in a silent or progress-bar-only run just ends with an error code.
+- **Use the same kind of file as last time, `.exe` or `.msi`.** If you installed 0.2.0 only for yourself and Windows did not ask for administrator permission, it was the `.exe`. The other kind changes nothing: it shows a message. In a silent run, or a progress-bar-only run of the `.msi`, it just ends with an error code.
 - **The one-line install command from the website uses the `.exe`.** If you installed the `.msi`, download the new `.msi` instead.
 - **Let your work finish first.** While the app records or transcribes, the installer changes nothing. Summaries and Chat replies are cut off.
 - **The installer closes the app's window.** When you click through it, it asks first. If you cancel the update, close and reopen the app before you record.
@@ -34,6 +34,7 @@ Private, on-device meeting recorder and transcriber. Your audio stays on your co
 <details><summary>Known problems, planned for a later release</summary>
 
 - If two windows save the same setting at the same instant, one of the two changes is lost.
+- If the start screen stays on "Looking for recordings" for very long, check that the disk or network folder with your old recordings answers. Then close and reopen the app.
 </details>
 
 | File | For |
