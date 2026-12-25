@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { loadNativeSettings, resetNativeSettingsCache } from './native-settings';
+import { loadNativeSettings, nativeSettingsSnapshot, openNativeSettings, resetNativeSettingsCache } from './native-settings';
 import { getPref, setPref } from './prefs';
 import { db } from '../storage/database';
 
@@ -56,6 +56,22 @@ describe('desktop settings file', () => {
     installShell(null);
     expect(await loadNativeSettings()).toBeNull();
     await expect(db.kvGet('asr-language-desktop')).rejects.toThrow();
+  });
+
+  it('the start with the core never takes a missing answer for empty settings', async () => {
+    installShell(null);
+    await expect(openNativeSettings(50)).rejects.toThrow('Your settings could not be read.');
+    const invoke = (answer: () => Promise<unknown>) => {
+      (globalThis as unknown as { window: unknown }).window = { __TAURI_INTERNALS__: { invoke: answer } };
+    };
+    invoke(() => new Promise(() => undefined));
+    await expect(openNativeSettings(20)).rejects.toThrow('did not answer');
+    invoke(() => Promise.reject(new Error('The core closed the connection.')));
+    await expect(openNativeSettings(20)).rejects.toThrow('The core closed the connection.');
+    expect(nativeSettingsSnapshot()).toBeNull();
+    installShell({ shortcuts: '{}' });
+    await openNativeSettings(50);
+    expect(nativeSettingsSnapshot()).toEqual({ shortcuts: '{}' });
   });
 
   it('prefs read the file once it is loaded and write through to it', async () => {

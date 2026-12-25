@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { createGitlabClient, type GitlabConfig, type GitlabGroup, type GitlabProject } from '../../integrations/gitlab';
+import { isCoreApp } from '../../platform/core';
 import { logNetwork } from '../../platform/network-log';
 
 /**
@@ -35,7 +36,7 @@ export function GitlabProjectPicker({
     setError(null);
     try {
       const client = createGitlabClient(config);
-      logNetwork(config.url, 'Listed GitLab projects and groups', 'Nothing (read only)');
+      if (!isCoreApp()) logNetwork(config.url, 'Listed GitLab projects and groups', 'Nothing (read only)');
       if (groups === null) setGroups(await client.listGroups());
       setProjects(await client.listProjects({ search: q, ...(groupId === '' ? {} : { groupId }) }));
     } catch (e) {

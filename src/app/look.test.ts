@@ -124,6 +124,20 @@ describe('the first read of the look fails', () => {
     vi.useRealTimers();
   });
 
+  it('the first picture: the look of last time, else the older setting, else nothing is changed', () => {
+    const drawn = vi.fn();
+    vi.stubGlobal('document', { documentElement: { style: { setProperty: drawn, removeProperty: () => undefined }, classList: { toggle: () => undefined } } });
+    applyFirstLook();
+    expect(drawn).toHaveBeenCalledWith('--pink', NIGHT_LOOK.colors.brand);
+    kept.clear();
+    drawn.mockClear();
+    applyFirstLook();
+    expect(drawn).not.toHaveBeenCalled();
+    kept.set('appearance', JSON.stringify({ ...DEFAULT_APPEARANCE, brand: '#9fd3ff' }));
+    applyFirstLook();
+    expect(drawn).toHaveBeenCalledWith('--pink', '#9fd3ff');
+  });
+
   it('for a passing reason: the look of last time and its copy stay, and the core is asked again', async () => {
     core.lookState = { ...core.lookState!, look: { ...STANDARD_LOOK } };
     core.failNext.set('look.get', 'The connection to the core is closed.');

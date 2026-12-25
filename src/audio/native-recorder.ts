@@ -53,6 +53,12 @@ export interface NativeDiagnostics {
   events: DiagEvent[];
 }
 
+/** The core's level (dBFS) as 0..1. Silence, a missing value and anything that is not a number are 0. */
+export function levelFromDbfs(db: unknown): number {
+  if (typeof db !== 'number' || !Number.isFinite(db) || db <= -120) return 0;
+  return Math.min(1, 10 ** (db / 20));
+}
+
 interface NativeStatus {
   state: 'idle' | 'recording' | 'paused' | 'error';
   meetingId?: string | null;
@@ -61,6 +67,7 @@ interface NativeStatus {
   unsavedChunks: number;
   error?: string | null;
   errorKind?: RecorderErrorKind | null;
+  /** dBFS per input: 0 is the loudest, silence is -120. */
   levels: number[];
   mirrorOk: boolean;
   diagnostics?: NativeDiagnostics;
@@ -156,12 +163,12 @@ export class NativeRecorder {
     return this.mirrorOk;
   }
 
-  /** Recorded time, excluding pauses (the clock the UI shows). */
-  /** Peak level (0..1) per input from the last poll (microphone first, then system sound). */
+  /** Level (0..1) per input from the last poll (microphone first, then system sound). */
   levels(): number[] {
     return this.lastLevels;
   }
 
+  /** Recorded time, excluding pauses (the clock the UI shows). */
   getElapsedMs(): number {
     return this.accumulatedMs + (this.runningSince !== null ? Date.now() - this.runningSince : 0);
   }
@@ -205,7 +212,7 @@ export class NativeRecorder {
       const s = await invokeDesktop<NativeStatus>('native_recorder_poll', { diagnostics: withDiag });
       if (!s || s.state === 'idle') return;
       if (s.diagnostics) this.lastDiagnostics = s.diagnostics;
-      if (Array.isArray(s.levels)) this.lastLevels = s.levels;
+      this.lastLevels = Array.isArray(s.levels) ? s.levels.map(levelFromDbfs) : [];
       this.mirrorOk = s.mirrorOk !== false;
       if (s.state === 'error' && this.state !== 'ERROR' && this.state !== 'STOPPING') {
         this.error = new Error(s.error ?? 'Recording error');

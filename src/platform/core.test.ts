@@ -25,6 +25,17 @@ describe('core mode', () => {
     expect(isCoreApp()).toBe(false);
   });
 
+  it('a core that did not start is an error, not "no core here"', async () => {
+    shell(async () => {
+      throw 'The background part of Local Transcribe did not start. (/x/ltcd)';
+    });
+    await expect(detectCore()).rejects.toBe('The background part of Local Transcribe did not start. (/x/ltcd)');
+    shell(async () => {
+      throw 'Command core_call not found';
+    });
+    expect(await detectCore()).toBe(false);
+  });
+
   it('routes the old command names to core methods and leaves the rest to the shell', async () => {
     const invoke = vi.fn<Invoke>(async (cmd, args) =>
       cmd === 'core_call' && (args as { method: string }).method === 'mirror.dir' ? { path: '/home/u/Documents/Local Transcribe' } : 'ok',

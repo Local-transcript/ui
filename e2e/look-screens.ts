@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
 import { nav, panel } from './chat-page';
 import { FakeCore } from './fake-core';
-import { fromAppearance, NIGHT_LOOK, STANDARD_LOOK } from '../src/app/look';
+import { fromAppearance, NIGHT_LOOK, STANDARD_LOOK, type Look } from '../src/app/look';
 import { PRESETS } from '../src/app/theme';
 
 /**
@@ -29,6 +29,22 @@ const LINES = [
 ];
 const ITEMS = ['Alex: ask the supplier about two payments by Friday', 'Sam: update the numbers for January', 'Book the room for the next review'];
 const MODELS = [['tiny', 78, true], ['base', 148, true], ['small', 488, false], ['medium', 1530, false], ['large-v3-turbo', 1620, false]] as const;
+
+/**
+ * A look like the one a real agent made: white brand on a near-black page. Grey
+ * that reads well on the page does not read on the brand colour, so a small text
+ * that keeps its own colour under the mouse shows up here at once.
+ */
+export const QUIET: Look = {
+  ...STANDARD_LOOK, base: 'dark', caps: false, corners: 14, dots: false, frame: 1, spacing: 1.1,
+  fonts: { text: 'system', titles: 'system' }, shadow: { kind: 'none', depth: 0, color: '#000000' },
+  colors: {
+    accent: '#e6e6e6', bar: '#0a0a0a', barMark: '#ffffff', brand: '#ffffff', button: '#f2f2f2', dots: '#3a3a3a', dotsQuiet: '#222222',
+    faint: '#8c8c8c', field: '#171717', fieldLine: '#333333', line: '#262626', link: '#9ecbff', muted: '#a3a3a3', onAccent: '#0a0a0a',
+    onBar: '#ededed', onBarSoft: '#a3a3a3', onBrand: '#0a0a0a', onButton: '#0a0a0a', onSelected: '#ffffff', page: '#0a0a0a', panel: '#1a1a1a',
+    rule: '#1f1f1f', selected: '#262626', surface: '#141414', text: '#ededed', wash: '#121212',
+  },
+};
 
 export function lookCore(): FakeCore {
   const core = new FakeCore();

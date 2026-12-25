@@ -76,7 +76,8 @@ below is written against the *roles* (`pink`, `hot`, …), not the hexes.
   `mark` highlights. Never text.
 - **Hot = the one accent.** At most one hot primary action per screen
   (**● Record**, **Stop & save**), plus the REC lamp, focus ring, slider thumbs
-  and the danger title bar. Text on hot is ink (Appearance flips it to white
+  and the danger title bar. In the top bar the focus ring is inside the cell, in
+  the colour of its text (Record is hot itself). Text on hot is ink (Appearance flips it to white
   when a darker accent would fail AA).
 - **Panel = tools.** Settings and Calendar heads are panel, not pink; so are
   table heads and action bars at the foot of a window.
@@ -106,8 +107,9 @@ below is written against the *roles* (`pink`, `hot`, …), not the hexes.
 - **Footer**: black band, `[x]` in pink, the privacy line.
 - Rhythm: page head → content 32 px; windows 24 px apart; window body
   16 × 18 px; label → control 8 px; control → hint 6 px; group → group 18 px.
-- Phone width: the nav window scrolls sideways, page heads stack, meeting
-  rows drop their tags under the title, no horizontal page scroll.
+- Phone width: from 820 px down the nav window takes two rows (three at
+  320 px), with nothing cut off or scrolling; page heads stack, meeting rows
+  drop their tags under the title, no horizontal page scroll.
 
 ## Elevation & Depth
 

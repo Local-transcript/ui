@@ -56,13 +56,14 @@ export class TranscriptionService {
       done,
     });
 
-    await updateMeeting(meetingId, { transcriptionStatus: 'processing' });
     const report = (ratio: number) => this.callbacks.onProgress?.(meetingId, ratio);
     const stage = (s: TranscriptionStage) => this.callbacks.onStage?.(meetingId, s);
     const previous = this.queue;
     let release!: () => void;
     this.queue = new Promise<void>((resolve) => (release = resolve));
     try {
+      // In here: a start that cannot be saved must not block the next try.
+      await updateMeeting(meetingId, { transcriptionStatus: 'processing' });
       stage('queued');
       await previous;
       if (cancelled) throw new Error('Transcription cancelled');

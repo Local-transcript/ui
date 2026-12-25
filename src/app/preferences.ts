@@ -3,8 +3,8 @@
  * recording, Storage, App). Small synchronous values in the settings file
  * (desktop) / localStorage (browser) via `getPref`/`setPref`.
  */
-import { useSyncExternalStore } from 'react';
-import { getPref, setPref } from '../platform/prefs';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { getPref, setPref, watchSaved } from '../platform/prefs';
 import type { ExportFormat, RecordingMode, WrapStepId } from '../domain/meeting';
 
 function readJson<T>(key: string, fallback: T): T {
@@ -33,10 +33,22 @@ let version = 0;
 export function prefsVersion(): number {
   return version;
 }
-function write(key: string, value: string): void {
-  setPref(key, value);
+function changed(): void {
   version += 1;
   listeners.forEach((l) => l());
+}
+watchSaved(changed);
+function write(key: string, value: string | (() => string)): void {
+  setPref(key, value);
+  changed();
+}
+
+/** `useState` for a saved choice: read again when a save was accepted or refused. */
+export function useSaved<T>(read: () => T): [T, (value: T) => void] {
+  const [value, setValue] = useState(read);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => watchSaved(() => setValue(read())), []);
+  return [value, setValue];
 }
 
 // ---- Recording & devices -------------------------------------------------
@@ -72,7 +84,7 @@ export function recordingPrefs(): RecordingPrefs {
   return readJson('recording-prefs', RECORDING_DEFAULTS);
 }
 export function setRecordingPrefs(patch: Partial<RecordingPrefs>): void {
-  write('recording-prefs', JSON.stringify({ ...recordingPrefs(), ...patch }));
+  write('recording-prefs', () => JSON.stringify({ ...recordingPrefs(), ...patch }));
 }
 
 // ---- After recording -------------------------------------------------------
@@ -100,8 +112,12 @@ export function wrapPrefs(): WrapPrefs {
   const v = readJson('wrapup-prefs', WRAP_DEFAULTS);
   return { ...v, steps: { ...WRAP_DEFAULTS.steps, ...v.steps } };
 }
-export function setWrapPrefs(patch: Partial<WrapPrefs>): void {
-  write('wrapup-prefs', JSON.stringify({ ...wrapPrefs(), ...patch }));
+/** `steps`: only the ones that change. */
+export function setWrapPrefs({ steps, ...patch }: Partial<Omit<WrapPrefs, 'steps'>> & { steps?: Partial<WrapPrefs['steps']> }): void {
+  write('wrapup-prefs', () => {
+    const now = wrapPrefs();
+    return JSON.stringify({ ...now, ...patch, steps: { ...now.steps, ...steps } });
+  });
 }
 export function enabledWrapSteps(p: WrapPrefs = wrapPrefs()): WrapStepId[] {
   return ['transcribe', ...(['summary', 'gitlab', 'calendar', 'export'] as const).filter((s) => p.steps[s])];
@@ -123,8 +139,12 @@ export function exportPrefs(): ExportPrefs {
   const v = readJson('export-prefs', EXPORT_DEFAULTS);
   return { ...v, formats: { ...EXPORT_DEFAULTS.formats, ...v.formats } };
 }
-export function setExportPrefs(patch: Partial<ExportPrefs>): void {
-  write('export-prefs', JSON.stringify({ ...exportPrefs(), ...patch }));
+/** `formats`: only the ones that change. */
+export function setExportPrefs({ formats, ...patch }: Partial<Omit<ExportPrefs, 'formats'>> & { formats?: Partial<ExportPrefs['formats']> }): void {
+  write('export-prefs', () => {
+    const now = exportPrefs();
+    return JSON.stringify({ ...now, ...patch, formats: { ...now.formats, ...formats } });
+  });
 }
 
 /** "{date}-{title}" → "2026-10-21-q4-roadmap-sync" (safe for every file system). */
@@ -168,11 +188,13 @@ export function setRemindToRecord(v: boolean): void {
 
 // ---- Setup -----------------------------------------------------------------
 
+let doneNow = false;
 /** First-run setup finished or skipped. */
 export function setupDone(): boolean {
-  return readBool('setup-done', false);
+  return doneNow || readBool('setup-done', false);
 }
 export function setSetupDone(v: boolean): void {
+  doneNow = v; // when it cannot be saved, setup still ends now and comes back at the next start
   write('setup-done', String(v));
 }
 /** Languages picked in setup (drives the model recommendation). */
@@ -212,7 +234,7 @@ export function calendarPrefs(): CalendarPrefs {
   return readJson('calendar-prefs', CALENDAR_DEFAULTS);
 }
 export function setCalendarPrefs(patch: Partial<CalendarPrefs>): void {
-  write('calendar-prefs', JSON.stringify({ ...calendarPrefs(), ...patch }));
+  write('calendar-prefs', () => JSON.stringify({ ...calendarPrefs(), ...patch }));
 }
 
 /** Re-render when any preference changes. */

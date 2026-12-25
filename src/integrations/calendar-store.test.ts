@@ -8,6 +8,9 @@ vi.mock('../storage/database', () => {
       kvSet: async (key: string, value: unknown) => {
         mem.set(key, value);
       },
+      kvUpdate: async (key: string, change: (saved: unknown) => unknown) => {
+        mem.set(key, change(mem.get(key)));
+      },
       kvDelete: async (key: string) => {
         mem.delete(key);
       },

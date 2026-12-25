@@ -75,14 +75,14 @@ test('asking for the reply stops when the panel is closed and when the reply end
   await quiet();
 });
 
-test('in a browser, and with a core that did not start, it says what is missing', async ({ page }) => {
+test('in a browser, and in a shell without a core, it says what is missing', async ({ page }) => {
   await page.goto('/');
   await nav(page, 'Chat').click();
   await expect(panel(page)).toContainText('Chat needs the desktop app.');
   await page.addInitScript(() => {
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string) => {
-        if (cmd === 'core_call') throw 'The core did not start';
+        if (cmd === 'core_call') throw 'unknown command core_call';
         return null;
       },
     };

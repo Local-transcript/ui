@@ -1856,7 +1856,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "local-transcribe"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "ltc-protocol",
@@ -1886,8 +1886,8 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "ltc-protocol"
-version = "0.1.0"
-source = "git+https://github.com/Local-transcript/core?rev=2b1178ffb6fb3cd7f8f137792a7f67a309b4adb7#2b1178ffb6fb3cd7f8f137792a7f67a309b4adb7"
+version = "0.3.1"
+source = "git+https://github.com/Local-transcript/core?rev=03ceb5a4cd425695dba8c98751551eacca187c8b#03ceb5a4cd425695dba8c98751551eacca187c8b"
 dependencies = [
  "serde",
  "serde_json",

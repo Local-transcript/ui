@@ -11,7 +11,8 @@
  * The old data is left in place (nothing is deleted), so a failed import can
  * simply run again at the next start.
  */
-import { coreCall, isCoreApp } from '../../platform/core';
+import { coreCall, isCoreApp, within } from '../../platform/core';
+import { settingsAnswer } from '../../platform/native-settings';
 import { readLocalStore } from '../../storage/database';
 import { bytesToBase64 } from '../../asr/wav';
 
@@ -34,19 +35,23 @@ interface Row {
   value?: unknown;
 }
 
-async function setting(key: string): Promise<unknown> {
-  return coreCall<unknown>('settings.get', { key });
-}
-
-/** Run whatever part of the import has not happened yet. Null outside core mode. */
-export async function importIntoCore(): Promise<ImportReport | null> {
+/**
+ * Run whatever part of the import has not happened yet. Null outside core mode.
+ * `began`: there is something to do, which may take minutes. Rejects only when
+ * the core does not say within `ms` what was imported; a failed import is in the report.
+ */
+export async function importIntoCore(ms: number, began: () => void): Promise<ImportReport | null> {
   if (!isCoreApp()) return null;
   const report: ImportReport = { meetings: 0, segments: 0, kv: 0, opfsMeetings: 0 };
-  if ((await setting(FILES_DONE)) == null) {
-    report.files = await coreCall('migrate.importFiles');
-  }
-  if ((await setting(WEBVIEW_DONE)) != null) return report;
+  // While the settings cannot be read, nobody knows what was imported: wait for the next start.
+  const settings = settingsAnswer(await within(ms, coreCall('settings.get', { withState: true })));
+  if (settings?.readable === false) return { ...report, error: settings.message ?? 'The settings cannot be read.' };
+  const done = settings?.values ?? {};
+  if (done[FILES_DONE] != null && done[WEBVIEW_DONE] != null) return report;
+  began();
   try {
+    if (done[FILES_DONE] == null) report.files = await coreCall('migrate.importFiles');
+    if (done[WEBVIEW_DONE] != null) return report;
     await importWebview(report);
     await coreCall('settings.set', { key: WEBVIEW_DONE, value: Date.now() });
   } catch (err) {

@@ -9,11 +9,14 @@
  * The user configures everything (base URL, path, key, model). Privacy: unlike
  * the native engine this deliberately sends the recording's speech to that
  * server; the Settings card says so. Nothing is sent until the user turns it
- * on and clicks Transcribe (or Test connection).
+ * on and clicks Transcribe (or Test connection), and never before its entry in
+ * Network activity is saved (`RemoteAsrClient.noted`).
  */
 
 import { db } from '../storage/database';
 import { encodeWav16 } from '../asr/wav';
+import { noteFirst } from '../platform/network-log';
+import { withEdits } from './edits';
 
 export interface RemoteAsrConfig {
   /** Use the server instead of the on-device engine for whole-file runs. */
@@ -41,7 +44,10 @@ export const DEFAULT_REMOTE_ASR_CONFIG: RemoteAsrConfig = {
 const REMOTE_ASR_CONFIG_KEY = 'remote-asr-config';
 
 export async function getRemoteAsrConfig(): Promise<RemoteAsrConfig> {
-  const stored = await db.kvGet<Partial<RemoteAsrConfig>>(REMOTE_ASR_CONFIG_KEY);
+  return configFrom(await db.kvGet<Partial<RemoteAsrConfig>>(REMOTE_ASR_CONFIG_KEY));
+}
+
+function configFrom(stored: Partial<RemoteAsrConfig> | undefined): RemoteAsrConfig {
   if (!stored) return { ...DEFAULT_REMOTE_ASR_CONFIG };
   return {
     enabled: stored.enabled === true,
@@ -52,8 +58,16 @@ export async function getRemoteAsrConfig(): Promise<RemoteAsrConfig> {
   };
 }
 
-export async function setRemoteAsrConfig(config: RemoteAsrConfig): Promise<void> {
-  await db.kvSet(REMOTE_ASR_CONFIG_KEY, config);
+/** The server form as it is after `saved` was read: what was typed since `shown` stays. */
+export function remoteAsrWithEdits(shown: RemoteAsrConfig, typed: RemoteAsrConfig, saved: RemoteAsrConfig): RemoteAsrConfig {
+  return withEdits(shown, typed, saved, { address: 'baseUrl', login: ['apiKey'], with: ['path', 'model'] });
+}
+
+/** `shown`: what the form started from; only what differs is saved. */
+export async function setRemoteAsrConfig(config: RemoteAsrConfig, shown: RemoteAsrConfig): Promise<RemoteAsrConfig> {
+  let next = config;
+  await db.kvUpdate<Partial<RemoteAsrConfig>>(REMOTE_ASR_CONFIG_KEY, (saved) => (next = remoteAsrWithEdits(shown, config, configFrom(saved))));
+  return next;
 }
 
 /** Full endpoint URL, e.g. https://chat.example.com/api/v1/audio/transcriptions */
@@ -119,12 +133,25 @@ export function parseTranscriptionReply(body: string): string {
 }
 
 export class RemoteAsrClient {
-  constructor(private config: RemoteAsrConfig) {}
+  /** `noted`: the entry was saved (a server on this computer is used without it). */
+  private constructor(
+    private config: RemoteAsrConfig,
+    private noted: boolean,
+  ) {}
+
+  /**
+   * The only way to a client, so that nothing is sent without an entry in
+   * Network activity: throws `NotNoted` when it could not be saved. One entry
+   * stands for everything this client sends.
+   */
+  static async noted(config: RemoteAsrConfig, why: string, sent: string): Promise<RemoteAsrClient> {
+    const problem = remoteAsrConfigProblem(config);
+    if (problem) throw new Error(`Transcription server: ${problem} (Settings → Models).`);
+    return new RemoteAsrClient(config, await noteFirst(remoteAsrEndpoint(config), why, sent));
+  }
 
   /** Send one WAV and return its text. `language` 'auto' (or empty) is not sent. */
   async transcribeWav(wav: Uint8Array, language?: string, signal?: AbortSignal): Promise<string> {
-    const problem = remoteAsrConfigProblem(this.config);
-    if (problem) throw new Error(`Transcription server: ${problem}`);
     const form = new FormData();
     form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav');
     if (this.config.model.trim()) form.append('model', this.config.model.trim());
@@ -135,7 +162,8 @@ export class RemoteAsrClient {
     let response: Response;
     try {
       // No Content-Type: the browser sets the multipart boundary itself.
-      response = await fetch(endpoint, { method: 'POST', headers, body: form, signal });
+      // Without an entry the audio must stay on this computer: do not follow it elsewhere.
+      response = await fetch(endpoint, { method: 'POST', headers, body: form, signal, redirect: this.noted ? 'follow' : 'error' });
     } catch (err) {
       if (signal?.aborted) throw new Error('Transcription cancelled');
       const msg = err instanceof Error ? err.message : String(err);

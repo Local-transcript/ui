@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useApp } from '../store.tsx';
 import { autoTranscribeEnabled, setAutoTranscribeEnabled } from '../auto-transcribe';
+import { useSaved } from '../preferences';
 
 const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`;
 
@@ -138,7 +139,7 @@ export function LiveTranscriptionToggle(): React.JSX.Element | null {
 /** Settings → Models: transcribe every recording right after Stop (opt-in). */
 export function AutoTranscribeSettings(): React.JSX.Element {
   const { installedModels, go } = useApp();
-  const [on, setOn] = useState(autoTranscribeEnabled);
+  const [on, setOn] = useSaved(autoTranscribeEnabled);
   return (
     <section className="card" aria-label="Transcribe after recording">
       <div className="model-title">

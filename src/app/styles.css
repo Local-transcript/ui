@@ -197,6 +197,9 @@ p.warn, div.warn { margin: var(--space-md) 0; }
 .navlink:hover { background: var(--pink); color: var(--on-brand); }
 .navlink.is-open { background: var(--pink); color: var(--on-brand); }
 .navlink.active { background: var(--selected); color: var(--on-selected); box-shadow: inset 0 calc(-1 * var(--edge-xs)) 0 var(--hot); }
+/* Inside the cell, clear of its lines: the bar cuts off what is around it. In the
+   colour of the cell's text, because Record is as hot as the usual ring. */
+.topbar :focus-visible { outline-color: currentColor; outline-offset: calc(-4px - var(--frame-w)); }
 .topbar-fill {
   flex: 1; min-width: var(--space-2xl); border-left: var(--frame-line); opacity: .35;
   background-image: radial-gradient(var(--frame) 1px, transparent 1.3px); background-size: 6px 6px;
@@ -291,6 +294,13 @@ button.cell:hover { background: var(--pink); color: var(--on-brand); }
 }
 .cta-red .muted { color: var(--on-brand); }
 .cta-red .loader { margin-top: var(--space-md); }
+
+/* before the app can open (StartScreen) */
+.start { min-height: 100vh; display: grid; place-items: center; padding: var(--space-lg); }
+.start > div { width: min(100%, 520px); min-width: 0; }
+.start .card { box-shadow: var(--sh-lg); overflow-wrap: anywhere; }
+.start h1 { font-size: var(--fs-h1); }
+.start-line { display: flex; align-items: center; gap: var(--space-md); }
 
 /* ---------- buttons ---------- */
 .btn {
@@ -482,7 +492,7 @@ progress:not([value])::-webkit-progress-bar {
   display: flex; align-items: center; justify-content: center;
   background: var(--pink); color: var(--on-brand); border: var(--frame-line); box-shadow: var(--sh-sm);
 }
-.empty h3 { margin: 0 0 var(--space-xs); font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-h1); line-height: .95; text-transform: var(--caps); }
+.empty :is(h1, h3) { margin: 0 0 var(--space-xs); font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-h1); line-height: .95; text-transform: var(--caps); }
 .empty p { margin: 0 0 var(--space-lg); max-width: 60ch; }
 
 .banner {
@@ -740,7 +750,7 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
 }
 .notice-toast { right: var(--space-lg); }
 /* errors stay on screen wherever the button that failed was */
-.error-toast { left: 50%; transform: translateX(-50%); border-left-color: var(--hot); color: var(--danger); }
+.error-toast { left: 50%; width: max-content; transform: translateX(-50%); border-left-color: var(--hot); color: var(--danger); }
 
 /* Meeting Detail title + Rename */
 .title-row { display: flex; align-items: center; gap: var(--space-md); flex-wrap: wrap; }
@@ -840,9 +850,13 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
 .level-bars span { flex: 1; min-width: 4px; max-width: 12px; height: 100%; background: var(--rule); }
 .level-bars span.on { background: var(--ink); }
 .level-bars span.hot { background: var(--hot); }
-.level-bars.on-ink span { background: var(--mute); }
+/* on the recording screen and on brand: an empty cell stays near its background, a lit one takes the text colour of it */
+.level-bars.on-ink span { background: var(--level-off, #333333); }
 .level-bars.on-ink span.on { background: var(--on-bar); }
-.level-bars.on-ink span.hot { background: var(--hot); }
+.level-bars.on-ink span.hot { background: var(--record-lamp, var(--hot)); }
+:is(.record-hero, .mic-row.selected) .level-bars span { background: var(--level-off-brand, var(--rule)); }
+:is(.record-hero, .mic-row.selected) .level-bars span.on { background: var(--on-brand); }
+:is(.record-hero, .mic-row.selected) .level-bars span.hot { background: var(--level-hot-brand, var(--hot)); }
 
 /* quick theme popover in the nav window */
 .theme-quick { position: relative; display: flex; flex: none; }
@@ -1318,12 +1332,21 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* tablet: nav window scrolls sideways, heads shrink */
+/* tablet: nav window takes two rows, heads shrink */
 @media (max-width: 820px) {
   .layout { padding: var(--space-sm) var(--space-sm) var(--space-lg); gap: var(--space-lg); }
-  .topbar { position: static; }
-  .brand { padding: 0 var(--space-md); }
-  .navlink, .cell { padding: 0 var(--space-md); }
+  /* The places to go, then what runs, Theme and Record: nothing is cut off, whatever
+     the font. Lines overlap by their own width, so no row starts with a double one. */
+  .topbar { position: static; flex-wrap: wrap; height: auto; overflow: hidden; }
+  .topbar > * { position: relative; margin: calc(-1 * var(--frame-w)) 0 0 calc(-1 * var(--frame-w)); }
+  .topbar > .brand, .topbar :is(.navlink, .cell) { flex: 1 1 auto; justify-content: center; height: calc(var(--top-h) - var(--frame-w)); padding: 0 var(--space-md); border-top: var(--frame-line); }
+  .topbar > .brand { flex: 100 1 64px; justify-content: flex-start; min-width: 0; max-width: max-content; }
+  .brand-name { overflow: hidden; text-overflow: ellipsis; }
+  .topbar :is(.busy-chip, .model-chip) { justify-content: flex-start; }
+  .busy-chip { max-width: none; }
+  .topbar-fill { flex: 1 0 100%; height: 0; margin: 0; border: 0; }
+  .theme-quick { flex: 1 1 auto; }
+  .cell.record kbd { display: none; }
   .model-chip { max-width: 180px; }
   .page-head { padding: var(--space-3xl) var(--space-lg) var(--space-lg); flex-direction: column; align-items: stretch; margin-bottom: var(--space-2xl); }
   .page-head > div { flex: none; }
@@ -1354,7 +1377,8 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
 
 /* chat open: the screen beside it goes to one column; on a narrow window the
    chat takes its place (same width as `chatCoversScreen` in App.tsx) */
-.has-chat .notice-toast { right: auto; left: var(--space-lg); } /* not over the message field */
+:is(.has-chat .notice-toast, .beside-chat) { right: auto; left: var(--space-lg); transform: none; } /* not over the message field */
+.error-toast.beside-chat { max-width: min(720px, calc(100vw - var(--chat-w) - 3 * var(--space-2xl))); }
 @media (max-width: 1400px) {
   .has-chat :is(.home-grid, .room, .wrap-grid, .library-grid, .settings-layout) { grid-template-columns: minmax(0, 1fr); }
   .has-chat :is(.filters, .settings-nav) { position: static; }
@@ -1363,15 +1387,28 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
   .has-chat .settings-link small { display: none; }
   .has-chat .settings-link { white-space: nowrap; }
 }
-/* a long model or meeting name gets shorter before Record is pushed out */
+/* One row. Long names get shorter first; Record keeps its place at the right end
+   even when there is still too much for the row (the rest scrolls under it). */
 @media (min-width: 821px) {
-  .model-chip, .busy-chip { flex: 0 1 auto; min-width: 110px; }
+  .topbar { scroll-padding-right: 200px; }
+  .topbar-fill { min-width: 0; }
+  .model-chip, .busy-chip { flex: 0 1 auto; min-width: 40px; }
+  .update-chip { flex: 0 1 auto; min-width: 60px; overflow: hidden; }
+  .cell.record, .cell.live { position: sticky; right: 0; z-index: 1; }
+}
+@media (min-width: 821px) and (max-width: 1100px) {
+  .topbar > .brand, .navlink, .cell { padding: 0 var(--space-md); }
+  .cell.record kbd { display: none; }
+  /* the wordmark last, when the names above are as short as they get */
+  .topbar > .brand { flex: 0 .001 auto; min-width: 64px; }
+  .brand-name { overflow: hidden; } /* no "…": it would show for a fraction of a pixel */
 }
 @media (max-width: 980px) {
   .has-chat { height: 100vh; height: 100dvh; min-height: 0; }
   .has-chat :is(.container, .footer-band) { display: none; }
   .has-chat .main { display: contents; } /* its notices still show */
-  .has-chat .notice-toast { top: calc(var(--top-h) + var(--space-2xl)); right: var(--space-sm); bottom: auto; left: var(--space-sm); }
+  :is(.has-chat .notice-toast, .beside-chat) { top: calc(var(--top-h) + var(--space-2xl)); right: var(--space-sm); bottom: auto; left: var(--space-sm); }
+  .error-toast.beside-chat { width: auto; max-width: none; }
   .has-chat .topbar { flex: none; }
   .has-chat .workspace { min-height: 0; }
   /* Sticky here too, though it never moves: when the desktop web view (WebKit) loses
@@ -1379,10 +1416,13 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
      scroll position, and the chat looks empty. */
   .chat { top: 0; width: 100%; height: auto; }
 }
+@media (max-width: 820px) {
+  :is(.has-chat .notice-toast, .beside-chat) { top: calc(2 * var(--top-h) + var(--space-2xl)); } /* below both rows */
+}
 @media (max-width: 480px) {
   /* room for Home, Library, Settings and Chat: the wordmark becomes its dots */
   .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .navlink { padding: 0 var(--space-sm); }
+  .topbar .navlink { padding: 0 var(--space-sm); }
 }
 
 /* ---------- looks ----------

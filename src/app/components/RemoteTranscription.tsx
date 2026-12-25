@@ -1,27 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useApp } from '../store.tsx';
 import {
   RemoteAsrClient,
   REMOTE_ASR_DEFAULT_PATH,
   remoteAsrConfigProblem,
   remoteAsrEndpoint,
+  remoteAsrWithEdits,
   type RemoteAsrConfig,
 } from '../../integrations/remote-asr';
-import { logNetwork } from '../../platform/network-log';
+import { useDraft } from '../use-draft';
 
 /** Settings → Models: transcribe on the user's Open WebUI server instead of this computer. */
 export function RemoteTranscriptionSettings(): React.JSX.Element {
   const { remoteAsrConfig, saveRemoteAsrConfig } = useApp();
-  const [draft, setDraft] = useState(remoteAsrConfig);
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useDraft(remoteAsrConfig, remoteAsrWithEdits);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  // The stored config loads after first render; never overwrite typing.
-  useEffect(() => {
-    if (!dirty) setDraft(remoteAsrConfig);
-  }, [remoteAsrConfig, dirty]);
   const edit = (patch: Partial<RemoteAsrConfig>): void => {
-    setDirty(true);
     setDraft((d) => ({ ...d, ...patch }));
   };
 
@@ -102,8 +97,9 @@ export function RemoteTranscriptionSettings(): React.JSX.Element {
           disabled={busy || (draft.enabled && problem !== null)}
           onClick={() =>
             run(async () => {
-              await saveRemoteAsrConfig({ ...draft, baseUrl: draft.baseUrl.trim(), path: draft.path.trim() || REMOTE_ASR_DEFAULT_PATH });
-              setDirty(false);
+              const next = { ...draft, baseUrl: draft.baseUrl.trim(), path: draft.path.trim() || REMOTE_ASR_DEFAULT_PATH };
+              setDraft(next);
+              await saveRemoteAsrConfig(next);
               return draft.enabled
                 ? 'Saved. Transcribe now uses the transcription server.'
                 : 'Saved. Transcription runs on this computer.';
@@ -117,8 +113,8 @@ export function RemoteTranscriptionSettings(): React.JSX.Element {
           disabled={busy || problem !== null}
           onClick={() =>
             run(async () => {
-              logNetwork(remoteAsrEndpoint(draft), 'Tested the transcription server', '1 s of silence');
-              await new RemoteAsrClient(draft).testConnection();
+              const client = await RemoteAsrClient.noted(draft, 'Tested the transcription server', '1 s of silence');
+              await client.testConnection();
               return 'Transcription server answered.';
             })
           }

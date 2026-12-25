@@ -6,8 +6,9 @@
  * values on <html>. Reading is tolerant: a missing or unknown value is the
  * standard one.
  */
-import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, mix, readablePair, textOn, type Appearance } from './theme';
+import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, loadAppearance, mix, readablePair, textOn, type Appearance } from './theme';
 import { coreCall, isOldCore, tryAgain, within as inTime } from '../platform/core';
+import { ownSave } from '../platform/save-refusal';
 
 export const STANDARD_COLOURS = {
   page: '#ffffff', // behind everything
@@ -102,8 +103,9 @@ export async function drawAnswer(ask: () => Promise<LookState> = lookApi.get): P
 export async function restoreStandardLook(): Promise<void> {
   try {
     await drawAnswer(() => lookApi.use('standard'));
-  } catch {
+  } catch (err) {
     // Drawn all the same; a core without looks must not seem to have one.
+    if (active) void ownSave(Promise.reject(err)); // the next start brings the other look back
     applyLook(STANDARD_LOOK, active === null);
   }
 }
@@ -322,6 +324,10 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
   if (danger(look) !== c.link) vars['--danger'] = danger(look);
   vars['--off-stripe'] = offStripe(c.faint, c.surface, c.rule);
   vars['--record-lamp'] = contrast(c.accent, c.bar) >= 3 ? c.accent : c.onBar;
+  // Empty cells of a level meter on the bar and on brand; the loudest cells must differ from both.
+  vars['--level-off'] = blend(c.onBar, c.bar, 0.2);
+  if (contrast(c.rule, c.onBrand) < 4.5) vars['--level-off-brand'] = blend(c.onBrand, c.brand, 0.2);
+  if (contrast(c.accent, c.brand) < 1.3) vars['--level-hot-brand'] = c.onBrand;
   vars['--select-block'] = c.bar;
   vars['--select-arrow'] = arrow(c.onBar);
 
@@ -415,15 +421,16 @@ function keepCopy(look: Look | null): void {
   }
 }
 
-/** Before the core answers: the look of last time if its copy is sound, else the standard one (the style sheet). */
+/** Before the core answers: the look of last time if its copy is sound, else the older setting, else the standard one (the style sheet). */
 export function applyFirstLook(): void {
-  let copy: Look | null = null;
   try {
-    copy = checkedCopy(localStorage.getItem(COPY));
+    const copy = checkedCopy(localStorage.getItem(COPY));
+    if (copy) applyLook(copy);
+    // Never had a look from the core: this webview may know the older setting.
+    else if (localStorage.getItem('appearance')) applyLook(fromAppearance(loadAppearance()), true);
   } catch {
     /* no storage */
   }
-  if (copy) applyLook(copy);
 }
 
 /** A look read at the start or after an event may not hang for ever. */

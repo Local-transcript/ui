@@ -15,12 +15,14 @@ import {
   setRecordingPrefs,
   setWrapPrefs,
   usePrefsVersion,
+  useSaved,
   wrapPrefs,
   type KeepAudio,
 } from '../../preferences';
 import { LevelBars, useLevelMonitor } from '../LevelMeter.tsx';
 import { getMicrophoneDevice } from '../../../audio/devices';
 import { playbackContext } from '../../../audio/player';
+import { isCoreApp } from '../../../platform/core';
 import { isDesktopApp } from '../../../platform/desktop';
 import {
   appLogs,
@@ -326,7 +328,7 @@ export function AfterRecordingCards(): React.JSX.Element {
               aria-label={s.name}
               checked={on(s.id)}
               disabled={s.id === 'transcribe'}
-              onChange={(e) => s.id !== 'transcribe' && setWrapPrefs({ steps: { ...w.steps, [s.id]: e.target.checked } })}
+              onChange={(e) => s.id !== 'transcribe' && setWrapPrefs({ steps: { [s.id]: e.target.checked } })}
             />
           </label>
         ))}
@@ -354,7 +356,7 @@ export function AfterRecordingCards(): React.JSX.Element {
                 type="button"
                 className="toggle"
                 aria-pressed={ex.formats[f]}
-                onClick={() => setExportPrefs({ formats: { ...ex.formats, [f]: !ex.formats[f] } })}
+                onClick={() => setExportPrefs({ formats: { [f]: !ex.formats[f] } })}
               >
                 {ex.formats[f] ? '[x]' : '[ ]'} {f === 'md' ? 'Markdown' : f === 'audio' ? 'Audio' : f.toUpperCase()}
               </button>
@@ -605,7 +607,7 @@ export function StorageCards(): React.JSX.Element {
         )}
         {log.length > 0 && (
           <div className="btn-row">
-            <button type="button" className="btn btn-sm" onClick={() => (clearNetworkLog(), setMessage('Network log cleared.'))}>
+            <button type="button" className="btn btn-sm" onClick={() => void clearNetworkLog().then((ok) => ok && setMessage('Network log cleared.'))}>
               Clear the log
             </button>
           </div>
@@ -666,7 +668,7 @@ export function StorageCards(): React.JSX.Element {
 export function AppCards(): React.JSX.Element {
   const { go, nativeStatus, recordingState } = useApp();
   const keys = useShortcuts();
-  const [testReleases, setTest] = useState(getTestReleases);
+  const [testReleases, setTest] = useSaved(getTestReleases);
   const [message, setMessage] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[] | null>(null);
   const [binding, setBinding] = useState<ShortcutId | null>(null);
@@ -948,7 +950,7 @@ export function SummaryContent({
     try {
       const segments = namedSegments(await getSegments(last.id), last.speakerNames);
       const where = summaryDestination(draft);
-      if (where) logNetwork(where, `Test summary of "${last.title}"`, `Full transcript (${segments.length} lines)`);
+      if (where && !isCoreApp()) logNetwork(where, `Test summary of "${last.title}"`, `Full transcript (${segments.length} lines)`);
       const r = await createLlmClient(draft).summarize(last.title, segmentsToMarkdown(last.title, last.startedAt, segments));
       const lines = [
         r.summary,
