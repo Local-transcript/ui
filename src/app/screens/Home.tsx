@@ -48,7 +48,7 @@ export function Home(): React.JSX.Element {
     meetings, go, startRecording, importMeeting, storageWarning, systemAudio, nativeRecording, txProgress, txStage,
     setupAndTranscribe, installedModels, nativeStatus, modelDownload, firstRunModel, downloadModel, modelMeta,
     unfinished, recoverUnfinished, discardUnfinished, databaseError, resetDatabase, calendarConfig, recordingState,
-    remoteAsrConfig,
+    remoteAsrConfig, otherRecording, stopOtherRecording,
   } = app;
   usePrefsVersion();
   const keys = useShortcuts();
@@ -118,6 +118,7 @@ export function Home(): React.JSX.Element {
   return (
     <>
       {databaseError && <DatabaseBanner message={databaseError} reset={resetDatabase} />}
+      {otherRecording && <RecordingElsewhereBanner recording={otherRecording} stop={stopOtherRecording} />}
       {unfinished.length > 0 && (
         <RecoveryBanner unfinished={unfinished} recover={recoverUnfinished} discard={discardUnfinished} />
       )}
@@ -479,6 +480,51 @@ function WaitingForYou({
   );
 }
 
+/** The core records a meeting another window started: it keeps going, and Stop here saves it whole. */
+function RecordingElsewhereBanner({
+  recording,
+  stop,
+}: {
+  recording: NonNullable<ReturnType<typeof useApp>['otherRecording']>;
+  stop: () => Promise<void>;
+}): React.JSX.Element {
+  const [stopping, setStopping] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section className="banner" aria-label="Recording in progress">
+      <strong>Recording in progress{recording.state === 'paused' ? ' (paused)' : ''}.</strong>
+      <div className="mt-2">
+        <div>{recording.title || 'Untitled meeting'}</div>
+        <div className="muted">
+          {recording.startedAt !== undefined && <>Started {new Date(recording.startedAt).toLocaleString()} · </>}
+          {formatDuration(recording.elapsedMs)} recorded
+        </div>
+        <div className="muted">This recording keeps going in the background until you stop it.</div>
+        <div className="btn-row">
+          <button
+            className="btn btn-primary"
+            disabled={stopping}
+            onClick={() => {
+              setStopping(true);
+              setError(null);
+              stop()
+                .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+                .finally(() => setStopping(false));
+            }}
+          >
+            {stopping ? 'Saving recording…' : 'Stop recording'}
+          </button>
+        </div>
+        {error && (
+          <p className="error mt-2" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function RecoveryBanner({
   unfinished,
   recover,
@@ -489,6 +535,11 @@ function RecoveryBanner({
   discard: (id: string) => Promise<void>;
 }): React.JSX.Element {
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = (action: Promise<void>): void => {
+    setError(null);
+    action.catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
   return (
     <section className="banner" aria-label="Unfinished recording">
       <strong>An unfinished recording was found.</strong>
@@ -498,7 +549,7 @@ function RecoveryBanner({
             Started {new Date(m.startedAt).toLocaleString()} · approximately {formatDuration(m.durationMs)} saved
           </div>
           <div className="btn-row">
-            <button className="btn btn-primary" onClick={() => void recover(m.id)}>
+            <button className="btn btn-primary" onClick={() => run(recover(m.id))}>
               Recover Recording
             </button>
             {confirm === m.id ? (
@@ -507,7 +558,7 @@ function RecoveryBanner({
                   className="btn btn-danger"
                   onClick={() => {
                     setConfirm(null);
-                    void discard(m.id);
+                    run(discard(m.id));
                   }}
                 >
                   Yes, delete this audio
@@ -524,6 +575,11 @@ function RecoveryBanner({
           </div>
         </div>
       ))}
+      {error && (
+        <p className="error mt-2" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

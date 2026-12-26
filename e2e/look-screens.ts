@@ -116,10 +116,10 @@ export function lookCore(): FakeCore {
 }
 
 /** The desktop shell's bridge to a simulated core. Recordings are a short tone. */
-export async function installShell(page: Page, core: FakeCore): Promise<void> {
+export async function installShell(page: Page, core: FakeCore, events: () => unknown[] = () => core.takeEvents()): Promise<void> {
   await page.exposeFunction('__core', (method: string, params: Record<string, unknown>) =>
     core.call(method, params).then((result) => ({ result }), (error: unknown) => ({ error: String(error) })));
-  await page.exposeFunction('__pollCoreEvents', () => core.takeEvents());
+  await page.exposeFunction('__pollCoreEvents', events);
   await page.addInitScript(() => {
     const w = window as unknown as { __core: (m: string, p: unknown) => Promise<{ result?: unknown; error?: string }>; __pollCoreEvents: () => Promise<unknown>; __TAURI_INTERNALS__: unknown };
     const tone = (seconds: number): ArrayBuffer => {

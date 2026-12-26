@@ -50,6 +50,8 @@ export class FakeCore {
   busy = false;
   /** Transcribe while recording; the text is ready, and saved, the moment the recording stops. */
   live = false;
+  /** A core with the 0.3.1 refusal: the meeting it records is never deleted (`RECORDING_ACTIVE`). */
+  refuseWhileRecording = false;
   /** Refuse the next call of a method with this message. */
   failNext = new Map<string, string>();
   /** Never answer the next call of a method: it was lost with the core that stopped. */
@@ -135,8 +137,26 @@ export class FakeCore {
     return structuredClone((await this.answer(method, params)) ?? null);
   }
 
-  emit(type: string, fields: Row = {}): void { this.pendingEvents.push({ type, ...fields }); }
+  emit(type: string, fields: Row = {}): void {
+    this.pendingEvents.push({ type, ...fields });
+    for (const queue of this.subscribers) queue.push({ type, ...fields });
+  }
   takeEvents(): Row[] { return this.pendingEvents.splice(0); }
+  private subscribers: Row[][] = [];
+  /** Events for one window of several: each gets every event (as each window's shell subscribes). */
+  subscribe(): () => Row[] {
+    const queue: Row[] = [];
+    this.subscribers.push(queue);
+    return () => queue.splice(0);
+  }
+  /** The meeting being recorded, if any. */
+  recordingId(): string | null { return this.recording?.id ?? null; }
+
+  private refuseRecording(id: unknown): void {
+    if (this.refuseWhileRecording && this.recording && this.recording.id === String(id)) {
+      throw 'This meeting is still recording. Stop it first.';
+    }
+  }
 
   private now(): number {
     return (this.clock = Math.max(this.clock + 1, Date.now()));
@@ -355,22 +375,43 @@ export class FakeCore {
       case 'recording.devices':
         return { host: 'Fake', inputs: [{ id: 'mic', name: 'USB Mic', isDefault: true }], outputs: [], systemAudio: true };
       case 'recording.start':
+        // Word for word the real core's refusal of a second recording.
+        if (this.recording) throw 'A recording is already running.';
         this.recording = { id: String(p.meetingId), startedAt: Date.now() };
         this.recorded.add(this.recording.id);
+        this.emit('recording.state', { meetingId: this.recording.id, state: 'recording' });
         return { mimeType: 'audio/ogg;codecs=opus', inputs: ['USB Mic'] };
       case 'recording.status':
+        if (!this.recording) return { state: 'idle', meetingId: null, elapsedMs: 0, chunks: 0, unsavedChunks: 0, levels: [], mirrorOk: true };
         return {
-          state: 'recording', elapsedMs: Date.now() - (this.recording?.startedAt ?? Date.now()), chunks: 1, unsavedChunks: 0,
+          state: 'recording', meetingId: this.recording.id, elapsedMs: Date.now() - this.recording.startedAt, chunks: 1, unsavedChunks: 0,
           levels: [-24], mirrorOk: true,
         };
       case 'recording.stop': {
         const durationMs = Date.now() - (this.recording?.startedAt ?? Date.now());
+        // As the real core: it writes the end of the meeting itself (not the app's `unfinished` mark).
+        const stoppedId = this.recording?.id;
+        const row = stoppedId ? this.table({ store: 'meetings' }).get(stoppedId) : undefined;
+        if (row) Object.assign(row, { endedAt: Date.now(), durationMs, chunkCount: 1 });
+        if (stoppedId) queueMicrotask(() => this.emit('recording.state', { meetingId: stoppedId, state: 'stopped' }));
         if (this.live && this.recording) {
           const meeting = this.table({ store: 'meetings' }).get(this.recording.id);
           Object.assign(meeting ?? {}, { transcriptionStatus: 'completed', transcriptSource: { kind: 'live', model: 'base' } });
         }
         this.recording = null;
         return { mimeType: 'audio/ogg;codecs=opus', durationMs, chunkCount: 1, unsavedChunks: 0, mirrorOk: true, diagnostics: { inputs: [], events: [] } };
+      }
+      case 'recordings.delete':
+        this.refuseRecording(p.meetingId);
+        this.recorded.delete(String(p.meetingId));
+        return null;
+      case 'db.deleteMeeting':
+      case 'meetings.delete': {
+        this.refuseRecording(p.id);
+        this.table({ store: 'meetings' }).delete(String(p.id));
+        const segments = this.table({ store: 'segments' });
+        for (const [k, r] of [...segments]) if (r.meetingId === p.id) segments.delete(k);
+        return null;
       }
       case 'recordings.list':
         return this.recorded.has(String(p.meetingId)) ? [{ track: '', chunks: ['000000.ogg'] }] : [];

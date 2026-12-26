@@ -289,6 +289,15 @@ export class NativeRecorder {
     };
   }
 
+  /** The core stopped this recording for someone else (another window, `ltc`): stop asking, without a call. */
+  detach(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if (this.runningSince !== null) this.accumulatedMs += Date.now() - this.runningSince;
+    this.runningSince = null;
+    this.setState('COMPLETED');
+  }
+
   /** Stop without keeping the meeting (a failed start). */
   async abort(): Promise<void> {
     if (this.timer) clearInterval(this.timer);

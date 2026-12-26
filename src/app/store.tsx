@@ -104,6 +104,9 @@ import { namedSegments } from '../domain/speakers';
 import { keepAwake } from '../platform/system';
 import { logNetwork, NOT_NOTED, NotNoted } from '../platform/network-log';
 import { coreCall, isCoreApp } from '../platform/core';
+import {
+  ALREADY_RECORDING_MESSAGE, RECORDING_CHANGED, assertNotRecording, coreRecordingNow, discardUnlessRecording, type CoreRecording,
+} from './core-recording';
 import { recordingPrefs, wrapPrefs, keepAudio, calendarPrefs, useSaved } from './preferences';
 import { StopTrace, formatStopTrace, nextPaint } from '../domain/stop-trace';
 
@@ -392,6 +395,13 @@ interface AppState {
   live: LiveSnapshot | null;
   // recovery
   unfinished: Meeting[];
+  /**
+   * The core's recording that this window did not start (another window, a
+   * window closed meanwhile, or `ltc`). Never in `unfinished`. Null when none.
+   */
+  otherRecording: OtherRecording | null;
+  /** Stop that recording through the core (not this window's recorder) and open it. */
+  stopOtherRecording: () => Promise<void>;
   recoverUnfinished: (id: string) => Promise<void>;
   discardUnfinished: (id: string) => Promise<void>;
   /**
@@ -407,6 +417,9 @@ interface AppState {
    */
   resetDatabase: () => Promise<void>;
 }
+
+/** A recording the core makes for someone else, with what this window knows of its meeting. */
+export type OtherRecording = CoreRecording & { title: string; startedAt?: number };
 
 const Ctx = createContext<AppState | null>(null);
 /**
@@ -518,6 +531,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
   const timerRef = useRef<number | null>(null);
   /** Id of the recording in progress: it is never "unfinished" (§15). */
   const activeIdRef = useRef<string | null>(null);
+  /**
+   * What the core last said it records (null: nothing), and this window's
+   * recorder at the time it asked. Kept when the core gives no answer.
+   */
+  const coreRecordingRef = useRef<CoreRecording | null>(null);
+  const [coreSeen, setCoreSeen] = useState<{ recording: CoreRecording | null; recorder: unknown } | null>(null);
+  const [otherRecording, setOtherRecording] = useState<OtherRecording | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -530,7 +550,20 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       }
       throw err;
     }
-    const found = (await findUnfinishedMeetings()).filter((m) => m.id !== activeIdRef.current);
+    const unfinishedNow = await findUnfinishedMeetings();
+    // Asked after the list: a meeting in it was saved before this answer.
+    const recorder = recorderRef.current;
+    const now = await coreRecordingNow();
+    if (now !== undefined) {
+      coreRecordingRef.current = now;
+      setCoreSeen({ recording: now, recorder });
+    }
+    const running = coreRecordingRef.current;
+    const other = running && running.meetingId !== activeIdRef.current ? running : null;
+    const meeting = other ? (await getMeeting(other.meetingId).catch(() => undefined)) : undefined;
+    setOtherRecording(other ? { ...other, title: meeting?.title ?? 'Recording', startedAt: meeting?.startedAt } : null);
+    // What the core records is never "unfinished": it is still being written.
+    const found = unfinishedNow.filter((m) => m.id !== activeIdRef.current && m.id !== running?.meetingId);
     // Estimate each interrupted recording's length from its stored chunks,
     // not from "now - startedAt" (which grows for as long as the app was closed).
     const withEstimates = await Promise.all(
@@ -542,6 +575,33 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     );
     setUnfinished(withEstimates);
   }, []);
+
+  // The core's recording started, paused or stopped (in any window, or `ltc`).
+  useEffect(() => {
+    const again = (): void => void refresh().catch(() => undefined);
+    window.addEventListener(RECORDING_CHANGED, again);
+    return () => window.removeEventListener(RECORDING_CHANGED, again);
+  }, [refresh]);
+
+  // While another window's recording is shown: its clock, and its end.
+  const otherId = otherRecording?.meetingId ?? null;
+  useEffect(() => {
+    if (!otherId) return;
+    let asking = false;
+    const timer = window.setInterval(() => {
+      if (asking) return;
+      asking = true;
+      void coreRecordingNow()
+        .then(async (now) => {
+          if (now === undefined) return;
+          if (now?.meetingId !== otherId) return refresh();
+          setOtherRecording((o) => (o && o.meetingId === otherId ? { ...o, state: now.state, elapsedMs: now.elapsedMs } : o));
+        })
+        .catch(() => undefined)
+        .finally(() => (asking = false));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otherId, refresh]);
 
   // Resolve the desktop storage folder once, for the Settings card.
   useEffect(() => {
@@ -813,6 +873,13 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       extra: { calendarSource?: Meeting['calendarSource'] } = {},
     ) => {
       setRecordingError(null);
+      // The core records for another window: that one is stopped on Home, never
+      // replaced by a recorder of this window (which the desktop window may not have).
+      const running = await coreRecordingNow();
+      if (running && running.meetingId !== activeIdRef.current) {
+        void refresh().catch(() => undefined);
+        throw new Error(ALREADY_RECORDING_MESSAGE);
+      }
       // Storage estimate check (§19).
       const est = await estimateStorage().catch(() => ({}));
       if (isStorageLow(est)) {
@@ -891,9 +958,15 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           await refresh();
           return;
         } catch (err) {
-          console.warn('Native recording unavailable; recording in the webview instead.', err);
           activeIdRef.current = null;
           await deleteRecording(id).catch(() => undefined);
+          // Started meanwhile elsewhere: no second recording in this window.
+          if (isCoreApp() && (await coreRecordingNow())) {
+            await deleteMeetingRecord(id).catch(() => undefined);
+            void refresh().catch(() => undefined);
+            throw new Error(ALREADY_RECORDING_MESSAGE);
+          }
+          console.warn('Native recording unavailable; recording in the webview instead.', err);
         }
       }
       // Mic + Device: the microphone and the device/system audio are mixed into
@@ -1383,6 +1456,61 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     }
   }, [activeMeeting, go, refresh, mirrorToDisk, stopDiagnostics, stopLive, drainLive]);
 
+  /** Stop the core's recording that another window started: through the core, so no recorder of this window is needed. */
+  const stopOtherRecording = useCallback(async () => {
+    const shown = otherRecording;
+    if (!shown) return;
+    // Only the recording on screen: one started since is never stopped by this button.
+    const now = await coreRecordingNow();
+    if (now !== undefined && now?.meetingId !== shown.meetingId) {
+      await refresh();
+      return;
+    }
+    await coreCall('recording.stop');
+    // The core wrote its end and length; the mark the starting window set comes off.
+    await updateMeeting(shown.meetingId, { unfinished: false }).catch(() => undefined);
+    await refresh().catch(() => undefined);
+    // Saved: open it, in the guided wrap-up when it is on (as a Stop in the starting window).
+    if (wrapPrefs().guide) {
+      const wrapUp = newWrapUp();
+      void updateMeeting(shown.meetingId, { wrapUp }).catch(() => undefined);
+      go({ name: 'wrapup', id: shown.meetingId });
+    } else {
+      go({ name: 'detail', id: shown.meetingId });
+    }
+  }, [otherRecording, refresh, go]);
+
+  // This window's recording was stopped elsewhere (another window, `ltc`):
+  // leave the recording screen instead of waiting on a recorder that ended.
+  useEffect(() => {
+    const mine = recorderRef.current;
+    const id = activeIdRef.current;
+    if (!coreSeen || !(mine instanceof NativeRecorder) || coreSeen.recorder !== mine || !id) return;
+    if (stoppingRef.current || coreSeen.recording?.meetingId === id) return;
+    void (async () => {
+      mine.detach();
+      const live = await stopLive();
+      const diagnostics = await stopDiagnostics(mine.diagnostics());
+      activeIdRef.current = null;
+      recorderRef.current = null;
+      liveMirrorRef.current = null;
+      nativeMirrorRef.current = false;
+      setRecordingError(null);
+      setActiveMeeting(null);
+      setElapsedMs(0);
+      void keepAwake(false);
+      // Stopped by the core, which wrote the end: the mark comes off. A core that
+      // ended without writing it (a crash) leaves the meeting to recovery.
+      const stored = await getMeeting(id).catch(() => undefined);
+      if (stored?.endedAt !== undefined) {
+        await updateMeeting(id, { unfinished: false, ...(diagnostics ? { diagnostics } : {}) }).catch(() => undefined);
+      }
+      if (live && live.snapshot().status !== 'failed') drainLive(id, live);
+      if (routeRef.current.name === 'active') go({ name: 'detail', id });
+      await refresh().catch(() => undefined);
+    })();
+  }, [coreSeen]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function finishStop(recorder: MediaRecorderAudioRecorder | NativeRecorder, meeting: Meeting): Promise<Meeting> {
     const trace = new StopTrace();
     let diagnostics: Meeting['diagnostics'];
@@ -1594,6 +1722,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const deleteMeeting = useCallback(
     async (id: string) => {
+      await assertNotRecording(id);
       // A transcription outliving the delete could write the meeting back.
       await txService.cancelAndWait(id);
       const drain = liveDrainRef.current.get(id);
@@ -1671,6 +1800,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const recoverUnfinished = useCallback(
     async (id: string) => {
+      await assertNotRecording(id);
       const m = await getMeeting(id);
       if (!m) return;
       // Chunks already persisted incrementally; finalize from what exists.
@@ -1700,9 +1830,12 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
 
   const discardUnfinished = useCallback(
     async (id: string) => {
-      await deleteRecording(id).catch(() => undefined);
-      await deleteMeetingRecord(id).catch(() => undefined);
-      await refresh();
+      try {
+        await discardUnlessRecording(id, { audio: deleteRecording, record: deleteMeetingRecord });
+      } finally {
+        // Refused: the list shows it as recording now.
+        await refresh();
+      }
     },
     [refresh],
   );
@@ -2112,6 +2245,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       downloadLiveModel,
       live,
       unfinished,
+      otherRecording,
+      stopOtherRecording,
       recoverUnfinished,
       discardUnfinished,
       databaseError,
@@ -2132,7 +2267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       calendarConfig, saveCalendarConfig, switchCalendarProvider, fetchCalendarEvents, createCalendarEvent,
       updateInfo, checkUpdates,
       llmConfig, saveLlmConfig, remoteAsrConfig, saveRemoteAsrConfig, summarizeMeeting, saveSummary,
-      unfinished, recoverUnfinished, discardUnfinished, databaseError, resetDatabase, systemAudio,
+      unfinished, otherRecording, stopOtherRecording, recoverUnfinished, discardUnfinished, databaseError, resetDatabase, systemAudio,
     ],
   );
 

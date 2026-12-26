@@ -20,6 +20,7 @@ import { ChatPanel } from './components/ChatPanel.tsx';
 import { drawAnswer, isUnread, LOOK_CHANGED, readLookAgain, restoreStandardLook } from './look';
 import { loadAppearance } from './theme';
 import { pollCoreEvents } from '../platform/core';
+import { RECORDING_CHANGED } from './core-recording';
 import { dismissSaveRefusal, saveRefusal, watchSaveRefusal } from '../platform/save-refusal';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
@@ -52,6 +53,8 @@ function Shell(): React.JSX.Element {
         const events = await pollCoreEvents();
         if (events.some((event) => event.type === AGENT_ACTION_EVENT)) void agentChat.refreshCurrent();
         if (events.some((event) => event.type === AGENT_STATE_EVENT)) void agentChat.stateChanged();
+        // Started or stopped anywhere (another window, `ltc`): the store reads the core's recording again.
+        if (events.some((event) => event.type === 'recording.state')) window.dispatchEvent(new Event(RECORDING_CHANGED));
         if (events.some((event) => event.type === 'look.changed')) {
           try {
             await drawAnswer();
