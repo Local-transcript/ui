@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCoreMode } from '../platform/core';
 import {
+  CHECK_FAILED_MESSAGE,
   RECORDING_ACTIVE_MESSAGE,
+  RecordingCheckError,
   RecordingActiveError,
   assertNotRecording,
   coreRecordingNow,
@@ -99,11 +101,26 @@ describe('deleting an unfinished recording (U3, U4)', () => {
     expect(remove.record).toHaveBeenCalledWith('m1');
   });
 
+  it('refuses when the core does not answer whether it records (review 1, finding 3)', async () => {
+    for (const fail of [
+      () => {
+        throw new Error('The background part of the app did not answer. Try again.');
+      },
+      () => null,
+      () => 'odd',
+    ]) {
+      status = fail;
+      const remove = removers();
+      const err = await discardUnlessRecording('m1', remove).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(RecordingCheckError);
+      expect((err as Error).message).toBe('Could not check the recording. Try again.');
+      expect(remove.audio).not.toHaveBeenCalled();
+      expect(remove.record).not.toHaveBeenCalled();
+    }
+  });
+
   it('stops at RECORDING_ACTIVE with everything kept and the message shown', async () => {
-    // The status went missing (or the recording began just after it): the core refuses.
-    status = () => {
-      throw new Error('timed out');
-    };
+    // The recording began just after the window's check: the core refuses.
     const remove = removers();
     remove.audio.mockRejectedValueOnce(new Error(RECORDING_ACTIVE_MESSAGE));
     const err = await discardUnlessRecording('m1', remove).catch((e: unknown) => e);
@@ -124,5 +141,21 @@ describe('recover and delete of a meeting', () => {
     status = { state: 'recording', meetingId: 'm1', elapsedMs: 1 };
     await expect(assertNotRecording('m1')).rejects.toThrow(RECORDING_ACTIVE_MESSAGE);
     await expect(assertNotRecording('m2')).resolves.toBeUndefined();
+  });
+
+  it('are refused while the core still saves the meeting (a state this window does not know)', async () => {
+    status = { state: 'stopping', meetingId: 'm1', elapsedMs: 1 };
+    await expect(assertNotRecording('m1')).rejects.toThrow(RECORDING_ACTIVE_MESSAGE);
+    await expect(assertNotRecording('m2')).resolves.toBeUndefined();
+  });
+
+  it('are refused when the core does not answer, and not checked outside the desktop app', async () => {
+    status = () => {
+      throw new Error('core gone');
+    };
+    await expect(assertNotRecording('m1')).rejects.toThrow(CHECK_FAILED_MESSAGE);
+    setCoreMode(false);
+    await expect(assertNotRecording('m1')).resolves.toBeUndefined();
+    expect(invoke).toHaveBeenCalledTimes(1);
   });
 });

@@ -11,6 +11,7 @@ import { installShell, lookCore } from './look-screens';
  */
 const ACTIVE = 'This meeting is still recording. Stop it first.';
 const ALREADY = 'A recording is already running. Stop it on Home first.';
+const NO_CHECK = 'Could not check the recording. Try again.';
 const banner = (page: Page) => page.getByRole('region', { name: 'Recording in progress' });
 const unfinished = (page: Page) => page.getByRole('region', { name: 'Unfinished recording' });
 
@@ -45,6 +46,31 @@ function simCore(refusal: boolean): FakeCore {
 async function open(page: Page, core: FakeCore, path = '/#/'): Promise<void> {
   await installShell(page, core, core.subscribe());
   await page.goto(path);
+}
+
+/** Like open, with the core's events held back from this window until release(): it has not heard yet. */
+async function openHeld(page: Page, core: FakeCore): Promise<{ hold: () => void; release: () => void }> {
+  const take = core.subscribe();
+  let held = false;
+  await installShell(page, core, () => (held ? [] : take()));
+  await page.goto('/#/');
+  // The start-up refreshes (two) are over: none of them can see a recording started from here on.
+  let last = -1;
+  let since = Date.now();
+  await expect.poll(() => {
+    const n = times(core, 'recording.status');
+    if (n !== last) [last, since] = [n, Date.now()];
+    return n >= 2 && Date.now() - since >= 1000;
+  }, { timeout: 15_000, intervals: [100] }).toBe(true);
+  return { hold: () => (held = true), release: () => (held = false) };
+}
+
+/** Nothing of the meeting is gone, and the core still records it. */
+async function keptRecording(core: FakeCore, id: string): Promise<void> {
+  expect(await meeting(core, id)).toMatchObject({ title: 'Cut off' });
+  expect(core.all).not.toContain('db.deleteMeeting');
+  expect(core.all).not.toContain('recordings.delete');
+  expect(core.recordingId()).toBe(id);
 }
 
 const times = (core: FakeCore, method: string): number => core.all.filter((m) => m === method).length;
@@ -110,20 +136,67 @@ for (const newer of [true, false]) {
     expect(core.all).toContain('recordings.delete');
   });
 
-  test(`${what}: a recording that starts elsewhere while the banner is open is not deleted`, async ({ page }) => {
+  test(`${what}: a recording that starts elsewhere before Delete is confirmed: the banner goes, nothing is deleted`, async ({ page }) => {
     const core = make();
     cutOff(core, 'rec1');
-    await open(page, core);
+    const events = await openHeld(page, core);
+    await expect(unfinished(page)).toBeVisible();
+    events.hold();
+    await unfinished(page).getByRole('button', { name: 'Delete' }).click();
+    await expect(unfinished(page).getByRole('button', { name: 'Yes, delete this audio' })).toBeVisible();
+    // Another window (or `ltc`) starts recording this very meeting; this window hears it before the confirm.
+    await core.call('recording.start', { meetingId: 'rec1', mode: 'speaker' });
+    core.takeEvents();
+    events.release();
+    await expect(banner(page)).toContainText('Cut off');
+    await expect(unfinished(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Yes, delete this audio' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0);
+    await keptRecording(core, 'rec1');
+  });
+
+  test(`${what}: a recording that starts elsewhere unheard, then Delete confirmed: refused, nothing is deleted`, async ({ page }) => {
+    const core = make();
+    cutOff(core, 'rec1');
+    const events = await openHeld(page, core);
     await expect(unfinished(page)).toBeVisible();
     // Another window (or `ltc`) starts recording this very meeting; this window has not heard yet.
+    events.hold();
     await core.call('recording.start', { meetingId: 'rec1', mode: 'speaker' });
     core.takeEvents();
     await unfinished(page).getByRole('button', { name: 'Delete' }).click();
+    const asked = times(core, 'recording.status');
     await unfinished(page).getByRole('button', { name: 'Yes, delete this audio' }).click();
-    await expect(page.getByRole('alert').filter({ hasText: ACTIVE }).or(banner(page))).toBeVisible();
-    expect(await meeting(core, 'rec1')).toMatchObject({ title: 'Cut off' });
-    expect(core.all).not.toContain('db.deleteMeeting');
+    // The confirm ran: the window asked the core and refused. Its own refresh then shows the
+    // meeting as recording, without Delete (the window still has heard nothing).
+    await expect(banner(page)).toContainText('Cut off');
+    await expect(unfinished(page)).toHaveCount(0);
+    expect(times(core, 'recording.status')).toBeGreaterThan(asked);
+    await keptRecording(core, 'rec1');
+    events.release();
+    await expect(banner(page)).toContainText('Cut off');
+    await keptRecording(core, 'rec1');
+  });
+
+  test(`${what}: Delete is refused when the core does not answer whether it records`, async ({ page }) => {
+    const core = make();
+    cutOff(core, 'rec1');
+    const events = await openHeld(page, core);
+    await expect(unfinished(page)).toBeVisible();
+    events.hold();
+    await core.call('recording.start', { meetingId: 'rec1', mode: 'speaker' });
+    core.takeEvents();
+    const answer = core.call.bind(core);
+    core.call = async (method, params) => {
+      if (method === 'recording.status') throw 'The background part of the app did not answer. Try again.';
+      return answer(method, params);
+    };
+    await unfinished(page).getByRole('button', { name: 'Delete' }).click();
+    await unfinished(page).getByRole('button', { name: 'Yes, delete this audio' }).click();
+    await expect(unfinished(page).getByRole('alert')).toHaveText(NO_CHECK);
     expect(core.all).not.toContain('recordings.delete');
+    expect(core.all).not.toContain('db.deleteMeeting');
+    expect(await answer('db.get', { store: 'meetings', key: 'rec1' })).toMatchObject({ title: 'Cut off' });
     expect(core.recordingId()).toBe('rec1');
   });
 }
@@ -135,10 +208,10 @@ test('core with the refusal: a delete refused while recording shows the message 
   await expect(unfinished(page)).toBeVisible();
   await core.call('recording.start', { meetingId: 'rec1', mode: 'speaker' });
   core.takeEvents();
-  // The window's own check gets no answer: only the core's refusal is left.
+  // The window's own check answers late, from before the start: only the core's refusal is left.
   const answer = core.call.bind(core);
   core.call = async (method, params) => {
-    if (method === 'recording.status') throw 'The core did not answer in time.';
+    if (method === 'recording.status') return { state: 'idle', meetingId: null, elapsedMs: 0 };
     return answer(method, params);
   };
   await unfinished(page).getByRole('button', { name: 'Delete' }).click();
