@@ -113,4 +113,4 @@ jobs:
       - name: Playwright against the real core
         env:
           LTCD: ${{ github.workspace }}/.core-bin/ltcd-x86_64-unknown-linux-gnu
-        run: npx playwright test e2e/real-core --project=chromium --reporter=line
+        run: npx playwright test e2e/real-core e2e/second-window-real-core --project=chromium --reporter=line
