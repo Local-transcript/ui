@@ -129,6 +129,20 @@ export interface Meeting {
    * with `notes.get`, which also answers for meetings without any.
    */
   notes?: MeetingNotes;
+  /**
+   * The last note the core wrote into the Obsidian vault (core 0.4.0, Save to
+   * Obsidian). Written only by the core; a write from the app keeps it.
+   */
+  obsidian?: MeetingObsidian;
+}
+
+/** Where and what the core last wrote for a meeting; `copyPath` when it kept a hand-edited note and wrote beside it. */
+export interface MeetingObsidian {
+  path: string;
+  hash: string;
+  writtenAt: number;
+  copyPath?: string;
+  copyHash?: string;
 }
 
 /** What `notes.get` answers; `version` is 0 until the first save. */

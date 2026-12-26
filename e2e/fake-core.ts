@@ -56,6 +56,8 @@ export class FakeCore {
   version = '0.4.0';
   /** A core without `notes.*` (0.3.1): they are unknown methods. */
   noNotes = false;
+  /** Folders `obsidian.setVault` finds: writable, opened by Obsidian (`.obsidian`), a link. Others are missing. */
+  obsidianFolders = new Map<string, { writable?: boolean; isVault?: boolean; link?: boolean }>();
   /** Every `notes.save`: the text and the version it was based on, and what came of it. */
   noteSaves: Array<{ meetingId: string; text: string; baseVersion: number; result: 'saved' | 'conflict' | 'deleted' }> = [];
   /** Refuse the next call of a method with this message. */
@@ -340,6 +342,22 @@ export class FakeCore {
         this.emit('meeting.notes', { meetingId, version });
         this.emit('meeting.changed', { id: meetingId, change: 'notes' });
         return { version };
+      }
+      case 'obsidian.setVault': {
+        if (this.noNotes) throw `Unknown method: ${method}`;
+        const path = String(p.path ?? '');
+        const folder = this.obsidianFolders.get(path);
+        // Plausible texts; the real core's words are not pinned yet.
+        if (!folder) throw `The vault folder does not exist: ${path}`;
+        if (folder.link) throw `The vault folder is a symlink: ${path}`;
+        if (folder.writable === false) throw `The vault folder is not writable: ${path}`;
+        const config = (this.settings['obsidian-config'] ?? {}) as Row;
+        this.settings['obsidian-config'] = { enabled: false, subfolder: 'Meetings', ...config, vaultDir: path };
+        return { path, writable: true, isVault: folder.isVault !== false };
+      }
+      case 'obsidian.write': {
+        if (this.noNotes) throw `Unknown method: ${method}`;
+        return { path: '', status: 'off' };
       }
       case 'core.shutdown':
         if (this.busy || this.recording) throw 'The core is busy (transcribing or downloading); try again when it is idle.';

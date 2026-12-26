@@ -58,6 +58,7 @@ import { LookSettings } from '../components/LookSettings.tsx';
 import { LiveTranscriptionSettings, AutoTranscribeSettings } from '../components/LiveTranscription.tsx';
 import { RemoteTranscriptionSettings } from '../components/RemoteTranscription.tsx';
 import { useSaved } from '../preferences';
+import { ObsidianCard } from '../components/settings/ObsidianCard.tsx';
 import { nativeRecordingEnabled, setNativeRecordingEnabled } from '../../audio/native-recorder';
 import {
   UPDATES_ENABLED,
@@ -83,7 +84,7 @@ const OPEN_TIERS = new Set(['S', 'A']);
 const SECTIONS: Array<[SettingsTab, string, string]> = [
   ['models', 'Engine & models', 'Speech model, language, GPU'],
   ['recording', 'Recording & devices', 'Sources, microphone, while recording'],
-  ['after', 'After recording', 'Wrap-up steps, export defaults'],
+  ['after', 'After recording', 'Wrap-up steps, export defaults, Obsidian'],
   ['summaries', 'Summaries', 'Where summaries are made'],
   ['integrations', 'GitLab & calendar', 'Issues, wiki, events'],
   ['storage', 'Storage & privacy', 'Disk, keeping audio, network'],
@@ -349,6 +350,7 @@ export function Settings(): React.JSX.Element {
         <>
           <AfterRecordingCards />
           {isDesktopApp() && <AutoTranscribeSettings />}
+          <ObsidianCard />
         </>
       )}
 

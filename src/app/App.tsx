@@ -23,6 +23,7 @@ import { pollCoreEvents } from '../platform/core';
 import { RECORDING_CHANGED } from './core-recording';
 import { dismissSaveRefusal, saveRefusal, watchSaveRefusal } from '../platform/save-refusal';
 import { flushAllNotes, NOTES_EVENT, notesChangedElsewhere, useNotesSupport } from './notes';
+import { OBSIDIAN_EVENT, obsidianWritten, type ObsidianToast } from './obsidian';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
 export function Keys({ binding }: { binding: string }): React.JSX.Element {
@@ -46,6 +47,7 @@ function Shell(): React.JSX.Element {
   const quickRecord = useQuickRecord();
   const takeNotes = useTakeNotes();
   const notesOk = useNotesSupport();
+  const [obsidianToast, setObsidianToast] = useState<ObsidianToast | null>(null);
   usePrefsVersion();
   useEffect(() => {
     let running = false;
@@ -60,6 +62,12 @@ function Shell(): React.JSX.Element {
         if (events.some((event) => event.type === 'recording.state')) window.dispatchEvent(new Event(RECORDING_CHANGED));
         // Notes saved anywhere: each open notes field reads its meeting's notes again.
         if (events.some((event) => event.type === NOTES_EVENT)) notesChangedElsewhere();
+        // The core wrote a meeting into the Obsidian vault (or could not).
+        for (const event of events) {
+          if (event.type !== OBSIDIAN_EVENT) continue;
+          const toast = obsidianWritten(event as Record<string, unknown>);
+          if (toast) setObsidianToast(toast);
+        }
         if (events.some((event) => event.type === 'look.changed')) {
           try {
             await drawAnswer();
@@ -149,6 +157,13 @@ function Shell(): React.JSX.Element {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running.join(','), meetings]);
+
+  // "Saved to Obsidian" goes by itself; a failure stays until dismissed.
+  useEffect(() => {
+    if (obsidianToast?.kind !== 'ok') return;
+    const timer = window.setTimeout(() => setObsidianToast(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [obsidianToast]);
 
   // Remind to record when a calendar meeting starts (Home → Coming up).
   const upcoming = useUpcoming();
@@ -350,6 +365,18 @@ function Shell(): React.JSX.Element {
                 </button>
               )}
               <button type="button" className="btn btn-sm" onClick={() => setReminder(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {obsidianToast && (obsidianToast.kind === 'error' || (!finished && !reminder)) && (
+            <div
+              className={obsidianToast.kind === 'error' ? 'error-toast' : 'notice-toast'}
+              role={obsidianToast.kind === 'error' ? 'alert' : 'status'}
+              aria-label="Obsidian"
+            >
+              <span>{obsidianToast.text}</span>
+              <button type="button" className="btn btn-sm" onClick={() => setObsidianToast(null)}>
                 Dismiss
               </button>
             </div>
