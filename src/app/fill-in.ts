@@ -69,6 +69,6 @@ export function plainFillInError(err: unknown): string {
   if (/deleted/i.test(msg)) return 'This meeting was deleted, so nothing was added.';
   if (/busy|already/i.test(msg)) return 'Fill in notes is already running for this meeting. Wait for it to finish.';
   if (/no transcript|transcribe/i.test(msg)) return 'Fill in notes uses the transcript. Transcribe the meeting first.';
-  if (/preset|not set up|no ai|summaries are off/i.test(msg)) return 'Fill in notes needs an AI. Choose one in Settings > Summaries.';
+  if (/preset|not set up|set up the ai|no ai|summaries are off/i.test(msg)) return 'Fill in notes needs an AI. Choose one in Settings > Summaries.';
   return msg ? `Fill in notes did not work: ${msg} Your notes are unchanged.` : 'Fill in notes did not work. Your notes are unchanged.';
 }
