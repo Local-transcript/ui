@@ -150,6 +150,31 @@ export interface MeetingNotes {
   text: string;
   version: number;
   updatedAt: number;
+  /** What Fill in notes added (core 0.4.0); written only by the core. */
+  enhanced?: NotesEnhanced;
+}
+
+/** The owner's lines with the AI's points between them, as `notes.enhance` saved them. */
+export interface NotesEnhanced {
+  blocks: Array<{ kind: 'owner' | 'ai'; text: string; removed?: boolean }>;
+  model: string;
+  createdAt: number;
+  basedOnVersion: number;
+  /** Host it was sent to; null = this computer. */
+  destination: string | null;
+}
+
+/**
+ * One line of `notes.get`'s `view`: the owner's current lines, each AI point
+ * after the line it follows; `index` points into `enhanced.blocks`. A point
+ * whose line is gone is an `orphan` and comes at the end.
+ */
+export interface NotesViewLine {
+  kind: 'owner' | 'ai';
+  text: string;
+  removed?: boolean;
+  index?: number;
+  orphan?: boolean;
 }
 
 /** A point marked while recording; `atMs` = recorded time (pauses excluded). */

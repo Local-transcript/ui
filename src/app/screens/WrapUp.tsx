@@ -165,7 +165,7 @@ export function WrapUp({ id, step }: { id: string; step?: WrapStepId }): React.J
                 <span className="muted">saved by themselves</span>
               </div>
               <h2 className="wrap-h">Read your notes; add what is missing.</h2>
-              <NotesPane meetingId={m.id} title="Your notes" rows={12} />
+              <NotesPane meetingId={m.id} title="Your notes" rows={12} fillIn={m} />
               <EarlierSummary m={m} onError={onError} className="wrap-summary" />
               <div className="btn-row wrap-nav">
                 {prev && (

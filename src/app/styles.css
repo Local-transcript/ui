@@ -983,6 +983,20 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
 .notes-field { display: block; width: 100%; min-height: 160px; resize: vertical; line-height: 1.5; white-space: pre-wrap; }
 .notes-message { margin: 0 0 var(--space-sm); padding: var(--space-sm) var(--space-md); border-left: var(--edge) solid var(--hot); background: var(--paper); color: var(--ink); }
 .notes-old { margin: 0; }
+.fill-in { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
+.fill-in p { margin: 0; }
+.fill-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm) var(--space-md); }
+.fill-progress { display: grid; gap: var(--space-xs, 4px); }
+.fill-progress progress { width: 100%; }
+.fill-result { display: grid; gap: var(--space-sm); padding-top: var(--space-sm); border-top: var(--rule-line); }
+.fill-lines { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; line-height: 1.5; }
+.fill-lines li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fill-ai { display: flex; align-items: baseline; gap: var(--space-sm); padding: 2px 0 2px var(--space-md); color: var(--mute); border-left: 3px solid var(--rule-deep); }
+.fill-ai .fill-text { flex: 1; min-width: 0; }
+.fill-ai.removed { color: var(--faint); }
+.fill-tag { flex: none; font-weight: var(--weight-bold); color: var(--faint); }
+.fill-toggle { flex: none; }
+.fill-orphans { margin: var(--space-sm) 0 0; text-transform: var(--caps); }
 .earlier-summary { margin-top: var(--space-2xl); }
 .earlier-summary > summary { cursor: pointer; font-weight: var(--weight-bold); }
 .room-agenda { list-style: none; margin: 0; padding: 0; }

@@ -1,25 +1,32 @@
 import type React from 'react';
+import { useState } from 'react';
+import type { Meeting } from '../../domain/meeting';
 import { CopyButton } from './CopyButton';
+import { NotesView } from './NotesView';
 import { OLD_CORE_LINE, useNotesSession, useNotesSupport, type NotesSession } from '../notes';
 
 /**
  * The owner's own notes of a meeting: a plain text field that saves itself
  * (see notes.ts). Used in the recording room, the "recording elsewhere"
- * banner, the meeting's Notes tab and the wrap-up.
+ * banner, the meeting's Notes tab and the wrap-up. With `fillIn` (a stopped
+ * meeting) it also offers Fill in notes (NotesView.tsx).
  */
 export function NotesPane({
   meetingId,
   title = 'Your notes',
   hint,
   rows = 8,
+  fillIn,
 }: {
   meetingId: string;
   title?: string;
   hint?: string;
   rows?: number;
+  fillIn?: Meeting;
 }): React.JSX.Element | null {
   const supported = useNotesSupport();
   const session = useNotesSession(meetingId, supported === true);
+  const [filling, setFilling] = useState(false);
   if (supported === false) {
     return (
       <section className="card room-card notes-card" aria-label="Notes">
@@ -51,11 +58,12 @@ export function NotesPane({
           placeholder="Type your notes here. They are saved by themselves."
           rows={rows}
           value={session?.text ?? ''}
-          readOnly={!session?.loaded || session.status === 'deleted'}
+          readOnly={!session?.loaded || session.status === 'deleted' || filling}
           onChange={(e) => session?.edit(e.target.value)}
           onBlur={() => void session?.flush()}
         />
       )}
+      {fillIn && session?.status !== 'unavailable' && <NotesView m={fillIn} session={session} onRunning={setFilling} />}
       {hint && <p className="muted small">{hint}</p>}
     </section>
   );

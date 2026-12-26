@@ -436,7 +436,7 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
         )}
         {current === 'notes' && (
           <>
-            <NotesPane meetingId={m.id} title="Notes" rows={12} />
+            <NotesPane meetingId={m.id} title="Notes" rows={12} fillIn={m} />
             <EarlierSummary m={m} onError={(e) => setError(e)} className="card" />
             <p className="mb-0">
               <button type="button" className="link-btn" onClick={() => setTab('transcript')}>

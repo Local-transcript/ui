@@ -60,6 +60,12 @@ export class FakeCore {
   obsidianFolders = new Map<string, { writable?: boolean; isVault?: boolean; link?: boolean }>();
   /** Every `notes.save`: the text and the version it was based on, and what came of it. */
   noteSaves: Array<{ meetingId: string; text: string; baseVersion: number; result: 'saved' | 'conflict' | 'deleted' }> = [];
+  /** What the AI of `notes.enhance` answers: points after owner line N (0-based, -1 = before the first), or nothing to add. */
+  fillReply: Array<{ after: number; text: string }> | 'nothing' = [{ after: 0, text: 'The budget was moved to March.' }];
+  /** Milliseconds the AI of `notes.enhance` works (after reading the notes, before saving). */
+  fillWait = 0;
+  /** Every `notes.enhance` and `notes.setBlock` with what it was sent. */
+  fillCalls: Array<{ method: string; params: Row }> = [];
   /** Refuse the next call of a method with this message. */
   failNext = new Map<string, string>();
   /** Never answer the next call of a method: it was lost with the core that stopped. */
@@ -318,7 +324,59 @@ export class FakeCore {
         const row = this.table({ store: 'meetings' }).get(String(p.meetingId));
         if (!row) throw `Meeting not found: ${String(p.meetingId)}`;
         const n = (row.notes ?? {}) as Row;
-        return { text: n.text ?? '', version: n.version ?? 0, updatedAt: n.updatedAt ?? 0, view: [] };
+        const enhanced = n.enhanced as Enhanced | undefined;
+        return {
+          text: n.text ?? '', version: n.version ?? 0, updatedAt: n.updatedAt ?? 0,
+          ...(enhanced ? { enhanced } : {}), view: enhanced ? notesView(String(n.text ?? ''), enhanced) : [],
+        };
+      }
+      case 'notes.enhance': {
+        if (this.noNotes) throw `Unknown method: ${method}`;
+        this.fillCalls.push({ method, params: p });
+        const meetingId = String(p.meetingId);
+        const row = this.table({ store: 'meetings' }).get(meetingId);
+        if (!row) throw `Meeting not found: ${meetingId}`;
+        const n = (row.notes ?? { text: '', version: 0 }) as Row;
+        const version = Number(n.version ?? 0);
+        const owner = ownerLines(String(n.text ?? ''));
+        const reply = this.fillReply;
+        return (async () => {
+          if (this.fillWait) await new Promise((r) => setTimeout(r, this.fillWait));
+          const now = this.table({ store: 'meetings' }).get(meetingId);
+          if (!now) throw 'The meeting was deleted';
+          const cur = (now.notes ?? { text: '', version: 0 }) as Row;
+          if (Number(cur.version ?? 0) !== version) throw 'Your notes changed while the AI was working; press Fill in notes again.';
+          const blocks: Enhanced['blocks'] = [];
+          const add = (i: number): void => {
+            if (reply === 'nothing') return;
+            for (const r of reply) if (r.after === i) blocks.push({ kind: 'ai', text: r.text });
+          };
+          add(-1);
+          owner.forEach((text, i) => {
+            blocks.push({ kind: 'owner', text });
+            add(i);
+          });
+          const enhanced: Enhanced = { blocks, model: String((p.config as Row | undefined)?.model ?? 'fake-model'), createdAt: this.now(), basedOnVersion: version, destination: null };
+          now.notes = { ...cur, enhanced };
+          this.emit('meeting.notes', { meetingId, version });
+          return enhanced;
+        })();
+      }
+      case 'notes.setBlock': {
+        if (this.noNotes) throw `Unknown method: ${method}`;
+        this.fillCalls.push({ method, params: p });
+        const meetingId = String(p.meetingId);
+        const row = this.table({ store: 'meetings' }).get(meetingId);
+        if (!row) throw 'The meeting was deleted';
+        const n = (row.notes ?? {}) as Row;
+        const e = n.enhanced as Enhanced | undefined;
+        if (!e || e.createdAt !== Number(p.createdAt)) throw 'The notes changed since you read them.';
+        const b = e.blocks[Number(p.index)];
+        if (!b || b.kind !== 'ai') throw 'Invalid params: index';
+        if (p.removed) b.removed = true;
+        else delete b.removed;
+        this.emit('meeting.notes', { meetingId, version: n.version ?? 0 });
+        return e;
       }
       case 'notes.save': {
         if (this.noNotes) throw `Unknown method: ${method}`;
@@ -337,7 +395,7 @@ export class FakeCore {
           throw 'The notes changed since you read them.';
         }
         const version = n.version + 1;
-        row.notes = { text, version, updatedAt: this.now() };
+        row.notes = { ...(row.notes as Row | undefined), text, version, updatedAt: this.now() };
         this.noteSaves.push({ meetingId, text, baseVersion, result: 'saved' });
         this.emit('meeting.notes', { meetingId, version });
         this.emit('meeting.changed', { id: meetingId, change: 'notes' });
@@ -480,4 +538,34 @@ export class FakeCore {
         return null;
     }
   }
+}
+
+type Enhanced = { blocks: Array<{ kind: 'owner' | 'ai'; text: string; removed?: boolean }>; model: string; createdAt: number; basedOnVersion: number; destination: string | null };
+
+function ownerLines(text: string): string[] {
+  return text.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+}
+
+/** The core's placement rule (plan M3.2): an AI point stays after its owner line while that exact line exists, else it goes to the end. */
+function notesView(text: string, e: Enhanced): Row[] {
+  const lines = ownerLines(text);
+  const under = new Map<string, Row[]>();
+  const top: Row[] = [];
+  const orphans: Row[] = [];
+  let owner: string | null = null;
+  e.blocks.forEach((b, index) => {
+    if (b.kind === 'owner') return void (owner = b.text);
+    const line: Row = { kind: 'ai', text: b.text, index, ...(b.removed ? { removed: true } : {}) };
+    if (owner === null) top.push(line);
+    else if (lines.includes(owner)) under.set(owner, [...(under.get(owner) ?? []), line]);
+    else orphans.push({ ...line, orphan: true });
+  });
+  const view: Row[] = [...top];
+  const done = new Set<string>();
+  for (const l of lines) {
+    view.push({ kind: 'owner', text: l });
+    if (!done.has(l)) view.push(...(under.get(l) ?? []));
+    done.add(l);
+  }
+  return [...view, ...orphans];
 }

@@ -47,6 +47,7 @@ describe('the core refusals in plain words', () => {
     ['No such file or directory (os error 2)', /vault folder is gone/],
     ['The vault folder is not writable: /v', /cannot write in that folder/],
     ['Permission denied (os error 13)', /cannot write in that folder/],
+    ['The core cannot write in that folder.', /app cannot write in that folder. Pick a folder/],
     ['Unknown method: obsidian.setVault', new RegExp(OBSIDIAN_OLD_CORE_LINE.replace(/[.()]/g, '\\$&'))],
     ['Disk full', /^Could not save to Obsidian: Disk full$/],
   ])('%s', (message, plain) => {

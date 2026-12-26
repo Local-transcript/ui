@@ -83,7 +83,7 @@ export function plainObsidianError(err: unknown): string {
     return 'The subfolder must stay inside the vault. Use a plain name like Meetings or Work/Meetings.';
   if (/missing|not found|does not exist|no such|not a folder|not a directory/i.test(msg))
     return 'That vault folder is gone. Pick it again; the app never creates the vault folder.';
-  if (/writ|permission|denied|read-only/i.test(msg))
+  if (/cannot write|writ|permission|denied|read-only/i.test(msg))
     return 'The app cannot write in that folder. Pick a folder you can change, or check its permissions.';
   if (/unknown method/i.test(msg)) return OBSIDIAN_OLD_CORE_LINE;
   return msg ? `Could not save to Obsidian: ${msg}` : 'Could not save to Obsidian.';

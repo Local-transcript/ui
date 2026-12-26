@@ -338,6 +338,8 @@ export function flushAllNotes(): void {
 /** A notes event came in (App.tsx): every open session reads its notes again. */
 export function notesChangedElsewhere(): void {
   for (const { session } of sessions.values()) void session.remote();
+  // The Fill in notes view (NotesView.tsx) reads its AI points again.
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(NOTES_CHANGED));
 }
 
 /* ---------- does this core have notes? ---------- */
