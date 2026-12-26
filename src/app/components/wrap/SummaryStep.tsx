@@ -10,6 +10,7 @@ import { wrapPrefs } from '../../preferences';
 import { CopyButton } from '../CopyButton.tsx';
 import { ConfirmButton } from '../ConfirmButton.tsx';
 import { isDesktopApp, openExternalUrl } from '../../../platform/desktop';
+import { useNotesSupport } from '../../notes';
 
 export function gitlabReady(c: ReturnType<typeof useApp>['gitlabConfig']): boolean {
   return !!(c.url.trim() && c.project.trim() && c.token.trim());
@@ -24,10 +25,45 @@ export function openLink(e: React.MouseEvent, url: string): void {
 
 /**
  * The summary, editable, and its action items with where each goes (GitLab,
- * the calendar, both or neither). Used by the wrap-up's "Review summary"
- * step and the meeting's Summary tab.
+ * the calendar, both or neither). Since notes (0.4.0) the summary is only
+ * shown read-only, under "Earlier summary" on the Notes tab and the wrap-up:
+ * `readOnly` hides writing, editing and regenerating; the action items keep
+ * their GitLab / calendar choices.
  */
-export function SummaryStep({ m, onError }: { m: Meeting; onError: (e: string) => void }): React.JSX.Element {
+/**
+ * Under the notes: the summary made before notes (0.4.0), read only. Without
+ * notes (no core, or an older one) the summary tools stay as they were.
+ */
+export function EarlierSummary({ m, onError, className }: { m: Meeting; onError: (message: string) => void; className: string }): React.JSX.Element | null {
+  const notesOk = useNotesSupport();
+  if (notesOk === false) {
+    return (
+      <section className={className} aria-label="Meeting summary">
+        <SummaryStep m={m} onError={onError} />
+      </section>
+    );
+  }
+  if (!m.summary) return null;
+  return (
+    <section className={`${className} earlier-summary`} aria-label="Earlier summary">
+      <div className="card-title">
+        <strong>Earlier summary</strong>
+        <span className="muted small">made before notes · read only</span>
+      </div>
+      <SummaryStep m={m} onError={onError} readOnly />
+    </section>
+  );
+}
+
+export function SummaryStep({
+  m,
+  onError,
+  readOnly = false,
+}: {
+  m: Meeting;
+  onError: (e: string) => void;
+  readOnly?: boolean;
+}): React.JSX.Element | null {
   const { summarizeMeeting, summarizing, llmConfig, go, saveSummary, setWrapUp, gitlabConfig, calendarConfig, issueStates } = useApp();
   const gitlabIssueStates = issueStates[m.id]?.states;
   const [editing, setEditing] = useState(false);
@@ -51,6 +87,7 @@ export function SummaryStep({ m, onError }: { m: Meeting; onError: (e: string) =
     }));
   };
 
+  if (readOnly && !s) return null;
   if (!s && !editing) {
     return (
       <div className="summary-empty">
@@ -109,10 +146,12 @@ export function SummaryStep({ m, onError }: { m: Meeting; onError: (e: string) =
               {s.reviewedAt && <span className="badge badge-ok">reviewed</span>}
               <span className="grow" />
               <CopyButton label="Copy summary" text={() => summaryMarkdown(m)} />
-              <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing(true)}>
-                ✎ Edit summary
-              </button>
-              {!problem && (
+              {!readOnly && (
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing(true)}>
+                  ✎ Edit summary
+                </button>
+              )}
+              {!problem && !readOnly && (
                 <ConfirmButton
                   className="btn btn-sm"
                   prompt="Write a new summary? Your edits to this one are replaced."
@@ -123,12 +162,16 @@ export function SummaryStep({ m, onError }: { m: Meeting; onError: (e: string) =
                 </ConfirmButton>
               )}
             </div>
-            {stale && (
+            {stale && !readOnly && (
               <p className="muted small" role="note">
                 Made from an earlier transcript — Regenerate to match the current one.
               </p>
             )}
-            <div className="summary-view" title="Double-click to edit" onDoubleClick={() => setEditing(true)}>
+            <div
+              className="summary-view"
+              title={readOnly ? undefined : 'Double-click to edit'}
+              onDoubleClick={readOnly ? undefined : () => setEditing(true)}
+            >
             {s.text && <p className="pre-wrap summary-tldr">{s.text}</p>}
             {s.keyPoints.length > 0 && (
               <ul className="summary-points">

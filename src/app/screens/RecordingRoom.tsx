@@ -8,6 +8,7 @@ import { LevelBars } from '../components/LevelMeter.tsx';
 import { Keys, useShortcuts } from '../App.tsx';
 import { formatClock } from '../../audio/player';
 import { recordingPrefs } from '../preferences';
+import { NotesPane } from '../components/NotesPane.tsx';
 
 /** Opus 48 kbps mono ≈ 6 kB per second of recording. */
 const BYTES_PER_SECOND = 6000;
@@ -169,6 +170,7 @@ export function RecordingRoom(): React.JSX.Element {
 
       <aside className="room-side">
         {!failing && prefs.audioWarnings && <LiveAudioWarnings issues={recordingIssues} />}
+        <NotesPane meetingId={m.id} />
         {m.agenda?.items.length ? <RoomAgenda /> : null}
         <RoomMoments meetingId={m.id} moments={m.moments ?? []} momentKey={keys.moment} />
         {live && <LiveDraft live={live} />}

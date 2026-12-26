@@ -175,7 +175,7 @@ test('the old webview data moves into the core; play, transcribe, reopen, delete
     .toContain('Hello from the core');
 
   // 4b. Summarize: the core reads the transcript and calls the assistant.
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Notes/ }).click();
   await page.getByRole('button', { name: 'Summarize with LLM' }).click();
   await expect(page.getByText('The core summarized this.')).toBeVisible({ timeout: 15_000 });
   expect(llmRequests.some((r) => r.startsWith('POST /v1/chat/completions') && r.includes('Hello from the core'))).toBe(true);
@@ -204,7 +204,7 @@ test('the old webview data moves into the core; play, transcribe, reopen, delete
 
   // 5c. The same item becomes a calendar event: the core builds the .ics,
   // sends it to the (local, private-address) CalDAV server and records it.
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Notes/ }).click();
   await route(page, 'ship it', 'Calendar');
   await page.getByRole('tab', { name: /Calendar/ }).click();
   const card = page.getByRole('region', { name: 'Calendar event' });

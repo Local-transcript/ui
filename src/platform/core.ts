@@ -33,6 +33,8 @@ function internals(): TauriInternals | null {
 }
 
 let coreMode = false;
+/** The core's version as `core.hello` said it ("" when it did not say). */
+let version = '';
 /** Changes from before the subscription were not reported: the next poll asks for everything once. */
 let unread = false;
 
@@ -41,9 +43,28 @@ export function isCoreApp(): boolean {
   return coreMode;
 }
 
+/** The version of the core in use ("" when unknown). */
+export function coreVersion(): string {
+  return version;
+}
+
 /** For tests. */
-export function setCoreMode(on: boolean): void {
+export function setCoreMode(on: boolean, coreVersionText = ''): void {
   coreMode = on;
+  version = coreVersionText;
+}
+
+/** `have` is this version or a later one ("0.4.0" ≥ "0.4.0"); a text that is no version is not. */
+export function versionAtLeast(have: string, want: string): boolean {
+  const parse = (v: string): number[] | null => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const a = parse(have);
+  const b = parse(want);
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i]! > b[i]!;
+  return true;
 }
 
 /** A core from before this method. */
@@ -97,8 +118,9 @@ export async function detectCore(): Promise<boolean> {
   const t = internals();
   if (!t) return (coreMode = false);
   try {
-    const hello = await t.invoke<{ name?: string }>('core_call', { method: 'core.hello', params: {} });
+    const hello = await t.invoke<{ name?: string; version?: unknown }>('core_call', { method: 'core.hello', params: {} });
     coreMode = hello?.name === 'local-transcript-core';
+    version = coreMode && typeof hello?.version === 'string' ? hello.version : '';
   } catch (err) {
     if (!isShellWithoutCore(err)) throw err;
     coreMode = false;

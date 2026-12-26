@@ -180,7 +180,7 @@ export const SCREENS: Screen[] = [
   { name: 'library', path: '/#/library', full: true },
   { name: 'month', path: '/#/library/month', full: true },
   { name: 'month-warning', path: '/#/library/month', core: (c) => { c.answers.set('calendar.list', null); }, full: true },
-  ...(['transcript', 'summary', 'gitlab', 'calendar', 'export'].map((tab): Screen => ({ name: `meeting-${tab}`, path: `/#/meeting/m0/${tab}`, full: true }))),
+  ...(['transcript', 'notes', 'gitlab', 'calendar', 'export'].map((tab): Screen => ({ name: `meeting-${tab}`, path: `/#/meeting/m0/${tab}`, full: true }))),
   { name: 'meeting-failed', path: '/#/meeting/m5', full: true },
   { name: 'meeting-export-menu', path: '/#/meeting/m0', then: (p) => button(p, 'Export ▾').click() },
   ...(['models', 'recording', 'after', 'summaries', 'integrations', 'storage', 'appearance', 'chat', 'app'].map((tab): Screen => ({ name: `settings-${tab}`, path: `/#/settings/${tab}`, full: true, then: openLists }))),

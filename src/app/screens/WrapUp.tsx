@@ -1,12 +1,12 @@
 import { ParticipantsCard } from '../components/meeting/Participants.tsx';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApp, formatDuration } from '../store.tsx';
 import type { WrapStepId } from '../../domain/meeting';
 import { WRAP_STEP_LABELS, pendingTargets, wrapSteps } from '../../domain/wrapup';
 import { formatClock } from '../../audio/player';
-import { llmConfigProblem } from '../../integrations/llm';
 import { CALENDAR_PROVIDER_LABELS, validateCalendarConfig } from '../../integrations/calendar';
-import { SummaryStep, gitlabReady } from '../components/wrap/SummaryStep.tsx';
+import { EarlierSummary, gitlabReady } from '../components/wrap/SummaryStep.tsx';
+import { NotesPane } from '../components/NotesPane.tsx';
 import { IssuesStep } from '../components/wrap/IssuesStep.tsx';
 import { EventsStep } from '../components/wrap/EventsStep.tsx';
 import { ExportStep } from '../components/wrap/ExportStep.tsx';
@@ -16,19 +16,18 @@ import { folderName } from '../../features/meetings/disk-sync';
 import { remoteAsrActive } from '../../integrations/remote-asr';
 
 /**
- * After Stop (DESIGN.md "After Stop — guided wrap-up"): Transcribe → Review
- * summary → GitLab issues → Calendar events → Export, one step at a time,
+ * After Stop (DESIGN.md "After Stop — guided wrap-up"): Transcribe → Notes
+ * (the step id stays 'summary') → GitLab issues → Calendar events → Export, one step at a time,
  * every step skippable. The same steps stay as tabs on the meeting, and Home
  * lists what is left.
  */
 export function WrapUp({ id, step }: { id: string; step?: WrapStepId }): React.JSX.Element {
   const {
     detailMeeting, detailSegments, loadDetail, go, txProgress, txStage, setupAndTranscribe, installedModels, setWrapUp,
-    summarizeMeeting, summarizing, llmConfig, gitlabConfig, calendarConfig, saveSummary, storageDir, remoteAsrConfig,
+    gitlabConfig, calendarConfig, storageDir, remoteAsrConfig,
   } = useApp();
   usePrefsVersion();
   const [error, setError] = useState<string | null>(null);
-  const autoSummarized = useRef(false);
 
   useEffect(() => {
     void loadDetail(id);
@@ -52,14 +51,6 @@ export function WrapUp({ id, step }: { id: string; step?: WrapStepId }): React.J
   const mark = (s: WrapStepId, status: 'done' | 'skipped'): Promise<unknown> =>
     setWrapUp(id, (w) => ({ ...w, steps: { ...w.steps, [s]: status } }));
 
-  // Entering "Review summary" with a summary engine set up: write it right away.
-  useEffect(() => {
-    if (!m || current !== 'summary' || m.summary || autoSummarized.current) return;
-    if (m.transcriptionStatus !== 'completed' || llmConfigProblem(llmConfig) || summarizing[m.id]) return;
-    autoSummarized.current = true;
-    summarizeMeeting(m.id).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, [m, current, llmConfig, summarizing, summarizeMeeting]);
-
   if (!m) return <p className="muted">Loading…</p>;
   const pending = pendingTargets(m, prefs.pretick);
   const busyTx = m.transcriptionStatus === 'processing' || txStage[id] !== undefined;
@@ -71,8 +62,8 @@ export function WrapUp({ id, step }: { id: string; step?: WrapStepId }): React.J
     { mark: '[x]', text: `Recorded ${formatDuration(m.durationMs)}${m.mode === 'dual' ? ' · mic + system mixed' : ''}` },
   ];
   if (txDone) log.push({ mark: '[x]', text: `Transcribed · ${detailSegments.length} line${detailSegments.length === 1 ? '' : 's'}` });
-  if (marks.summary === 'done' || m.summary?.reviewedAt) log.push({ mark: '[x]', text: 'Summary reviewed' });
-  else if (marks.summary === 'skipped') log.push({ mark: '[–]', text: 'Summary skipped' });
+  if (marks.summary === 'done' || m.summary?.reviewedAt) log.push({ mark: '[x]', text: 'Notes reviewed' });
+  else if (marks.summary === 'skipped') log.push({ mark: '[–]', text: 'Notes skipped' });
   if (issues.length) {
     const nums = issues.map((i) => i.iid).filter((n): n is number => n !== undefined).sort((a, b) => a - b);
     log.push({ mark: '[x]', text: `${issues.length} GitLab issue${issues.length === 1 ? '' : 's'}${nums.length ? ` · #${nums[0]}${nums.length > 1 ? `–#${nums[nums.length - 1]}` : ''}` : ''}` });
@@ -155,7 +146,7 @@ export function WrapUp({ id, step }: { id: string; step?: WrapStepId }): React.J
                 )}
                 {txDone && next && (
                   <button type="button" className="btn btn-primary" onClick={() => goStep(next)}>
-                    {next === 'summary' ? 'Review summary' : WRAP_STEP_LABELS[next]} →
+                    {WRAP_STEP_LABELS[next]} →
                   </button>
                 )}
                 {txDone && !next && (
@@ -168,21 +159,14 @@ export function WrapUp({ id, step }: { id: string; step?: WrapStepId }): React.J
           )}
 
           {current === 'summary' && (
-            <section className="card wrap-card" aria-label="Summary and action items">
+            <section className="card wrap-card" aria-label="Notes">
               <div className="card-title">
-                <strong>{index + 1} · Review summary</strong>
-                <span className="muted">{m.summary?.model || llmConfig.model || 'you'} · edit anything</span>
+                <strong>{index + 1} · Notes</strong>
+                <span className="muted">saved by themselves</span>
               </div>
-              <h2 className="wrap-h">Decide what happens next.</h2>
-              {summarizing[m.id] && (
-                <div className="loader" role="status">
-                  <div className="loader-head">
-                    <span className="spinner" aria-hidden="true" />
-                    <strong>Writing the summary…</strong>
-                  </div>
-                </div>
-              )}
-              <SummaryStep m={m} onError={onError} />
+              <h2 className="wrap-h">Read your notes; add what is missing.</h2>
+              <NotesPane meetingId={m.id} title="Your notes" rows={12} />
+              <EarlierSummary m={m} onError={onError} className="wrap-summary" />
               <div className="btn-row wrap-nav">
                 {prev && (
                   <button type="button" className="btn" onClick={() => goStep(prev)}>
@@ -209,8 +193,7 @@ export function WrapUp({ id, step }: { id: string; step?: WrapStepId }): React.J
                   className="btn btn-primary"
                   onClick={() =>
                     void (async () => {
-                      if (m.summary && !m.summary.reviewedAt) await saveSummary(id, { ...m.summary, reviewedAt: Date.now() });
-                      await mark('summary', m.summary ? 'done' : 'skipped');
+                      await mark('summary', 'done');
                       goStep(next);
                     })()
                   }

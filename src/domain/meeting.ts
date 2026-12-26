@@ -123,6 +123,19 @@ export interface Meeting {
   calendarSource?: { title: string; startIso: string; location?: string };
   /** The audio was removed to save space (Keep audio setting); the transcript stays. */
   audioRemovedAt?: number;
+  /**
+   * The owner's notes (core 0.4.0). Written only by the core (`notes.save`); a
+   * write of the whole meeting from the app keeps the stored notes. Read them
+   * with `notes.get`, which also answers for meetings without any.
+   */
+  notes?: MeetingNotes;
+}
+
+/** What `notes.get` answers; `version` is 0 until the first save. */
+export interface MeetingNotes {
+  text: string;
+  version: number;
+  updatedAt: number;
 }
 
 /** A point marked while recording; `atMs` = recorded time (pauses excluded). */

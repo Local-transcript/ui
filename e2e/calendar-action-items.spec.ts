@@ -63,7 +63,7 @@ async function summarizedMeeting(page: Page, title: string): Promise<void> {
   await expect(page).toHaveURL(/#\/meeting\//);
   await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
   await expect(page.getByText('Anna will send the notes.')).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Notes/ }).click();
   await page.getByRole('button', { name: 'Summarize with LLM' }).click();
   await expect(page.getByRole('region', { name: 'Action items' })).toBeVisible();
 }
@@ -121,7 +121,7 @@ test('action items routed to the calendar become one approved event each, never 
   await page.reload();
   await expect(card.getByLabel('Event title')).toHaveCount(0);
   await expect(card).toContainText('Every action item routed to the calendar has an event.');
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Notes/ }).click();
   await expect(page.getByRole('region', { name: 'Action items' })).toContainText('[x] calendar 2026-10-20 09:00');
 });
 

@@ -145,7 +145,7 @@ test('the small second line of a meeting tab takes the text colour of the brand 
   const core = lookCore();
   core.lookState = { look: QUIET, name: 'white brand', id: 'hover-test', rev: 1 };
   await show(page, SCREENS.find((s) => s.name === 'meeting-transcript')!, core);
-  const tab = page.locator('.meeting-tabs .tab', { hasText: 'Summary' });
+  const tab = page.locator('.meeting-tabs .tab', { hasText: 'Notes' });
   const colours = () => tab.evaluate((el) => [getComputedStyle(el).backgroundColor, ...[...el.children].map((c) => getComputedStyle(c).color)]);
   expect(await colours()).toEqual(['rgb(20, 20, 20)', 'rgb(237, 237, 237)', 'rgb(163, 163, 163)']);
   await tab.hover();

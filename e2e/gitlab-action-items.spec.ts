@@ -54,7 +54,7 @@ async function summarizedMeeting(page: Page, title: string): Promise<void> {
   await expect(page).toHaveURL(/#\/meeting\//);
   await page.getByRole('button', { name: 'Transcribe', exact: true }).click();
   await expect(page.getByText('Anna will send the notes.')).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Notes/ }).click();
   await page.getByRole('button', { name: 'Summarize with LLM' }).click();
   await expect(page.getByRole('region', { name: 'Action items' })).toBeVisible();
 }
@@ -108,7 +108,7 @@ test('summary action items become GitLab issues, only the selected ones, once ea
 
   // Created issues stay linked after a reload and are never offered again.
   await page.reload();
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Notes/ }).click();
   const items = page.getByRole('region', { name: 'Action items' });
   await expect(items.getByRole('link', { name: /GitLab #42/ })).toBeVisible();
   await expect(items.getByRole('listitem').filter({ hasText: 'send the release notes' }).getByRole('button', { name: /GitLab/ })).toBeDisabled();

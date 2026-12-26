@@ -10,13 +10,17 @@ import { AudioDevicePickers } from '../components/AudioDevices.tsx';
 import { LiveTranscriptionToggle } from '../components/LiveTranscription.tsx';
 import { LevelBars, useLevelMonitor } from '../components/LevelMeter.tsx';
 import { MeetingRow } from '../components/MeetingRow.tsx';
+import { NotesPane } from '../components/NotesPane.tsx';
 import { ModelDownloadProgress } from '../components/ModelDownload.tsx';
 import { newAgendaItem, type AgendaItem } from '../../domain/agenda';
 import { describeNativeRuntime } from '../../asr/model-manager';
 import { isDesktopApp } from '../../platform/desktop';
 import { getPref, setPref } from '../../platform/prefs';
 import { Keys, useShortcuts } from '../App.tsx';
-import { errorOf, fromEvent, setStartError, useStartError } from '../quick-record';
+import { errorOf, fromEvent, setLiveModelOffer, setStartError, useLiveModelOffer, useStartError, useTakeNotes } from '../quick-record';
+import { OLD_CORE_LINE, useNotesSupport } from '../notes';
+import { isCoreApp } from '../../platform/core';
+import { LIVE_RECOMMENDED_MODEL } from '../../asr/live';
 import {
   defaultSource,
   enabledWrapSteps,
@@ -54,6 +58,9 @@ export function Home(): React.JSX.Element {
   const keys = useShortcuts();
   const upcoming = useUpcoming();
   const startError = useStartError();
+  const takeNotes = useTakeNotes();
+  const notesOk = useNotesSupport();
+  const liveOffer = useLiveModelOffer();
   const directSystemAudio =
     systemAudio?.available === true || (nativeRecording?.systemAudio === true && nativeRecordingEnabled());
   const macLimit = directSystemAudio ? null : macDeviceAudioLimit();
@@ -97,6 +104,17 @@ export function Home(): React.JSX.Element {
     )
       .catch((e: unknown) => setStartError(errorOf(e)))
       .finally(() => setBusy(false));
+  };
+
+  /** Take notes: the call with the live draft and a notes field (U1). */
+  const startNotes = (): void => {
+    setBusy(true);
+    const fromCal = now && title.trim() === now.title ? fromEvent(now, 'dual') : null;
+    takeNotes({
+      title,
+      agenda: agenda ?? fromCal?.agenda ?? [],
+      ...(fromCal ? { calendarSource: fromCal.calendarSource } : {}),
+    }).finally(() => setBusy(false));
   };
 
   const importFile = (file: File): void => {
@@ -241,6 +259,16 @@ export function Home(): React.JSX.Element {
             >
               {busy ? 'Starting…' : '● Start recording'} <Keys binding={keys.record} />
             </button>
+            {notesOk === true && (
+              <button
+                type="button"
+                className="btn btn-lg-plain"
+                disabled={busy || importing || !secure || recording}
+                onClick={startNotes}
+              >
+                ✎ Take notes
+              </button>
+            )}
             <input
               ref={fileInputRef}
               type="file"
@@ -257,6 +285,8 @@ export function Home(): React.JSX.Element {
             </button>
             <span className="small">No speech model needed to record.</span>
           </div>
+          {isCoreApp() && notesOk === false && <p className="muted small mb-0 notes-old">{OLD_CORE_LINE}</p>}
+          {liveOffer && notesOk === true && <LiveModelOffer />}
         </section>
 
         <div className="home-side">
@@ -520,8 +550,66 @@ function RecordingElsewhereBanner({
             {error}
           </p>
         )}
+        <div className="mt-2">
+          <NotesPane meetingId={recording.meetingId} rows={5} />
+        </div>
       </div>
     </section>
+  );
+}
+
+/** Take notes needs a live speech model: offer the recommended one. Nothing was started. */
+function LiveModelOffer(): React.JSX.Element {
+  const { downloadLiveModel, liveDownload, liveChoice, liveOptions } = useApp();
+  const [error, setError] = useState<string | null>(null);
+  const base = liveOptions.find((o) => o.id === LIVE_RECOMMENDED_MODEL);
+  if (liveChoice) {
+    return (
+      <div className="start-error" role="status" aria-label="Live speech model">
+        <strong>The live speech model is ready.</strong>
+        <p className="small mt-1 mb-0">Press Take notes again to start.</p>
+        <div className="btn-row mt-2">
+          <button type="button" className="btn btn-sm" onClick={() => setLiveModelOffer(false)}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="start-error" role="alert" aria-label="Live speech model">
+      <strong>Take notes needs a speech model for the live text.</strong>
+      <p className="small mt-1 mb-0">
+        Nothing was recorded yet. Download the small {base?.label ?? LIVE_RECOMMENDED_MODEL} model once (it stays on
+        this computer), then press Take notes again.
+      </p>
+      {liveDownload ? (
+        <div className="loader mt-2" role="status" aria-label="Live model download">
+          <div className="loader-head">
+            <span className="spinner" aria-hidden="true" />
+            <strong>Downloading {liveDownload.name}…</strong>
+          </div>
+          {liveDownload.total > 0 ? <progress value={liveDownload.received} max={liveDownload.total} /> : <progress />}
+        </div>
+      ) : (
+        <div className="btn-row mt-2">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setError(null);
+              downloadLiveModel(LIVE_RECOMMENDED_MODEL).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+            }}
+          >
+            Download base
+          </button>
+          <button type="button" className="btn" onClick={() => setLiveModelOffer(false)}>
+            Not now
+          </button>
+        </div>
+      )}
+      {error && <p className="small mt-2 mb-0">{error}</p>}
+    </div>
   );
 }
 

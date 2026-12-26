@@ -11,7 +11,7 @@ import { Settings } from './screens/Settings.tsx';
 import { Setup } from './screens/Setup.tsx';
 import { ThemeQuick } from './components/ThemeQuick.tsx';
 import { isTypingTarget, keyParts, matches, shortcuts, subscribeShortcuts } from './shortcuts';
-import { useQuickRecord } from './quick-record';
+import { useQuickRecord, useTakeNotes } from './quick-record';
 import { remindToRecord, usePrefsVersion } from './preferences';
 import { useUpcoming } from './upcoming';
 import { agentChat } from './agent-chat';
@@ -22,6 +22,7 @@ import { loadAppearance } from './theme';
 import { pollCoreEvents } from '../platform/core';
 import { RECORDING_CHANGED } from './core-recording';
 import { dismissSaveRefusal, saveRefusal, watchSaveRefusal } from '../platform/save-refusal';
+import { flushAllNotes, NOTES_EVENT, notesChangedElsewhere, useNotesSupport } from './notes';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
 export function Keys({ binding }: { binding: string }): React.JSX.Element {
@@ -43,6 +44,8 @@ function Shell(): React.JSX.Element {
   } = useApp();
   const keys = useShortcuts();
   const quickRecord = useQuickRecord();
+  const takeNotes = useTakeNotes();
+  const notesOk = useNotesSupport();
   usePrefsVersion();
   useEffect(() => {
     let running = false;
@@ -55,6 +58,8 @@ function Shell(): React.JSX.Element {
         if (events.some((event) => event.type === AGENT_STATE_EVENT)) void agentChat.stateChanged();
         // Started or stopped anywhere (another window, `ltc`): the store reads the core's recording again.
         if (events.some((event) => event.type === 'recording.state')) window.dispatchEvent(new Event(RECORDING_CHANGED));
+        // Notes saved anywhere: each open notes field reads its meeting's notes again.
+        if (events.some((event) => event.type === NOTES_EVENT)) notesChangedElsewhere();
         if (events.some((event) => event.type === 'look.changed')) {
           try {
             await drawAnswer();
@@ -67,7 +72,19 @@ function Shell(): React.JSX.Element {
     const timer = window.setInterval(() => void refresh(), 250);
     const focus = (): void => { void drawAnswer().catch((err) => { if (isUnread(err)) readLookAgain(loadAppearance()); }); };
     window.addEventListener('focus', focus);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', focus); };
+    // The window closes or goes to the background: save typed notes now.
+    const leave = (): void => flushAllNotes();
+    const hidden = (): void => { if (document.visibilityState === 'hidden') flushAllNotes(); };
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('beforeunload', leave);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', focus);
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('beforeunload', leave);
+      document.removeEventListener('visibilitychange', hidden);
+    };
   }, []);
   const live = recordingState === 'RECORDING' || recordingState === 'PAUSED';
 
@@ -320,6 +337,18 @@ function Shell(): React.JSX.Element {
               >
                 ● Record
               </button>
+              {notesOk === true && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setReminder(null);
+                    void takeNotes({ eventId: reminder.id, title: reminder.title });
+                  }}
+                >
+                  ✎ Take notes
+                </button>
+              )}
               <button type="button" className="btn btn-sm" onClick={() => setReminder(null)}>
                 Dismiss
               </button>

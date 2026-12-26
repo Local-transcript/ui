@@ -55,10 +55,10 @@ test('tabs live in the URL; lines can be fixed; Copy, Ctrl+F and Rename work', a
   await transcribedMeeting(page, 'Budget sync');
 
   const tabs = page.getByRole('tablist', { name: 'Meeting' });
-  await tabs.getByRole('tab', { name: /Summary/ }).click();
-  await expect(page).toHaveURL(/\/summary$/);
+  await tabs.getByRole('tab', { name: /Notes/ }).click();
+  await expect(page).toHaveURL(/\/notes$/);
   await page.reload();
-  await expect(tabs.getByRole('tab', { name: /Summary/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(tabs.getByRole('tab', { name: /Notes/ })).toHaveAttribute('aria-selected', 'true');
   await tabs.getByRole('tab', { name: /Transcript/ }).click();
 
   // Fix a line in place.

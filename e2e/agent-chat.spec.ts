@@ -232,7 +232,9 @@ for (const size of SIZES) {
       await expect(panel(page).getByRole('button', { name: 'Connect Claude Code' })).toBeVisible();
     });
 
-    test('a core that is too old is not restarted while a summary is written', async ({ page }) => {
+    // Since 0.4.0 the app writes no summary (notes took its place); the
+    // transcription and recording cases keep the busy rule covered.
+    test.skip('a core that is too old is not restarted while a summary is written', async ({ page }) => {
       core.old = true;
       await core.call('db.put', { store: 'meetings', value: { id: 'm1', title: 'Weekly', createdAt: 1, updatedAt: 1, durationMs: 1000, transcriptionStatus: 'completed' } });
       core.settings['llm-config'] = { preset: 'ollama', baseUrl: 'http://localhost:11434/v1', completionsPath: '/chat/completions', apiKey: '', model: 'llama3.1' };

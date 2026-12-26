@@ -68,7 +68,7 @@ test('agenda: plan, record, edit and export', async ({ page }) => {
   await page.getByRole('button', { name: '■ Stop & save' }).click();
   await page.getByRole('button', { name: 'Yes, stop & save' }).click();
   await expect(page).toHaveURL(/#\/meeting\//);
-  await page.getByRole('tab', { name: /Summary/ }).click();
+  await page.getByRole('tab', { name: /Notes/ }).click();
 
   const card = page.getByRole('region', { name: 'Meeting agenda' });
   await expect(card).toContainText('3 topics');

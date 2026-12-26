@@ -5,7 +5,6 @@ import type { TranscriptionStage } from '../../asr/engine';
 import { describeNativeRuntime, nativeAccuracyHint, NATIVE_LANGUAGE_OPTIONS } from '../../asr/model-manager';
 import { searchSegments, segmentsToText } from '../../domain/transcript';
 import { speakerName, speakersOf } from '../../domain/speakers';
-import { actionItemsOf } from '../../domain/action-items';
 import { issueStateKey, pendingTargets, wrapLeftover } from '../../domain/wrapup';
 import { exportAgenda, exportAudio, exportTranscript, revealExport, type ExportResult } from '../../features/meetings/exports';
 import { AgendaEditor, AgendaList } from '../components/Agenda.tsx';
@@ -20,7 +19,8 @@ import { AudioCheckCard } from '../components/AudioCheck.tsx';
 import { CopyButton } from '../components/CopyButton.tsx';
 import { SourcePill, StatusPill } from '../components/MeetingRow.tsx';
 import { TranscriptList, setPlayhead } from '../components/meeting/Transcript.tsx';
-import { SummaryStep, gitlabReady, openLink } from '../components/wrap/SummaryStep.tsx';
+import { EarlierSummary, gitlabReady, openLink } from '../components/wrap/SummaryStep.tsx';
+import { NotesPane } from '../components/NotesPane.tsx';
 import { Popover } from '../components/Popover.tsx';
 import { ParticipantsCard } from '../components/meeting/Participants.tsx';
 import { IssuesStep } from '../components/wrap/IssuesStep.tsx';
@@ -133,20 +133,21 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
   const enabled = enabledWrapSteps(prefs);
   const leftover = prefs.banner ? wrapLeftover(m, enabled, prefs.pretick) : null;
   const speakers = speakersOf(detailSegments);
-  const items = actionItemsOf(m);
   const pending = pendingTargets(m, prefs.pretick);
   const glReady = gitlabReady(gitlabConfig);
   const calReady = validateCalendarConfig(calendarConfig) === null;
   const issues = m.gitlabActionIssues ?? [];
   const openIssues = issues.filter((i) => i.iid !== undefined && issueStates[m.id]?.states[issueStateKey(i, gitlabConfig.project)] !== 'closed').length;
   const progress = txProgress[m.id];
-  const defaultTab: MeetingTab = m.summary ? 'summary' : 'transcript';
+  // Notes took the Summary tab's place: open there when there is something to read.
+  const defaultTab: MeetingTab = m.summary || m.notes?.text.trim() ? 'notes' : 'transcript';
   const current = tab ?? defaultTab;
   const setTab = (t: MeetingTab): void => {
     setTabState(t);
     go({ name: 'detail', id: m.id, tab: t });
   };
   const savedFiles = Object.keys(m.exports ?? {}).length;
+  const noteLines = (m.notes?.text ?? '').split('\n').filter((l) => l.trim()).length;
 
   const tabs: Array<{ id: MeetingTab; name: string; status: string; todo?: boolean }> = [
     {
@@ -163,10 +164,9 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
       todo: m.transcriptionStatus !== 'completed',
     },
     {
-      id: 'summary',
-      name: 'Summary',
-      status: m.summary ? (m.summary.reviewedAt ? '[x] reviewed' : `${items.length} action${items.length === 1 ? '' : 's'}`) : '[ ] to write',
-      todo: !m.summary,
+      id: 'notes',
+      name: 'Notes',
+      status: noteLines ? `${noteLines} line${noteLines === 1 ? '' : 's'}` : 'none yet',
     },
     {
       id: 'gitlab',
@@ -396,7 +396,7 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              onClick={() => setTab(pending.calendar.length ? 'calendar' : pending.gitlab.length ? 'gitlab' : !m.summary ? 'summary' : 'export')}
+              onClick={() => setTab(pending.calendar.length ? 'calendar' : pending.gitlab.length ? 'gitlab' : !m.summary && !noteLines ? 'notes' : 'export')}
             >
               Add them now
             </button>
@@ -434,14 +434,15 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
             onError={fail}
           />
         )}
-        {current === 'summary' && (
+        {current === 'notes' && (
           <>
-            <section className="card" aria-label="Meeting summary">
-              <div className="card-title">
-                <strong>Summary</strong>
-              </div>
-              <SummaryStep m={m} onError={(e) => setError(e)} />
-            </section>
+            <NotesPane meetingId={m.id} title="Notes" rows={12} />
+            <EarlierSummary m={m} onError={(e) => setError(e)} className="card" />
+            <p className="mb-0">
+              <button type="button" className="link-btn" onClick={() => setTab('transcript')}>
+                Read the transcript →
+              </button>
+            </p>
             <ParticipantsCard m={m} />
             <AgendaCard />
           </>
@@ -453,7 +454,7 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
               <strong>Calendar{calReady ? ` · ${calendarConfig.provider === 'caldav' ? 'company CalDAV' : calendarConfig.provider}` : ''}</strong>
             </div>
             {!m.summary && calReady ? (
-              <p className="muted mb-0">Write the summary first — its action items become events.</p>
+              <p className="muted mb-0">No action items yet. Only an earlier summary has them; notes do not make events yet.</p>
             ) : (
               <EventsStep m={m} onError={(e) => setError(e)} onCreated={() => void setWrapUp(m.id, (w) => ({ ...w, steps: { ...w.steps, calendar: 'done' } }))} />
             )}
@@ -873,7 +874,7 @@ function GitlabTab({ onError }: { onError: (e: string) => void }): React.JSX.Ele
       ) : (
         <>
           {!m.summary ? (
-            <p className="muted mt-0">Write the summary first — its action items become issues.</p>
+            <p className="muted mt-0">No action items yet. Only an earlier summary has them; notes do not make issues yet.</p>
           ) : (
             <IssuesStep m={m} onError={onError} onCreated={() => void setWrapUp(m.id, (w) => ({ ...w, steps: { ...w.steps, gitlab: 'done' } }))} />
           )}

@@ -288,7 +288,7 @@ export function RecordingCards(): React.JSX.Element {
 
 const STEP_DEFS: Array<{ id: 'transcribe' | 'summary' | 'gitlab' | 'calendar' | 'export'; name: string; desc: string }> = [
   { id: 'transcribe', name: 'Transcribe', desc: 'Starts the moment you press stop. Always first — everything else needs the text.' },
-  { id: 'summary', name: 'Review summary', desc: 'Read the summary and choose what each action item becomes.' },
+  { id: 'summary', name: 'Notes', desc: 'Read your notes from the meeting and add what is missing.' },
   { id: 'gitlab', name: 'GitLab issues', desc: 'Turn picked action items into issues.' },
   { id: 'calendar', name: 'Calendar events', desc: 'Add follow-ups with a date to the company calendar.' },
   { id: 'export', name: 'Export', desc: 'Save files and, if you like, post the summary to the wiki.' },

@@ -797,7 +797,7 @@ function FilesStep({ back, next }: { back: () => void; next: () => void }): Reac
           </span>
         </label>
         <ol className="chain" aria-label="Wrap-up steps">
-          {['Transcribe', 'Review summary', 'GitLab issues', 'Calendar events', 'Export'].map((s, i) => (
+          {['Transcribe', 'Notes', 'GitLab issues', 'Calendar events', 'Export'].map((s, i) => (
             <li key={s}>
               <span className="wrap-n">{i + 1}</span> {s}
             </li>

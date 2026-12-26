@@ -9,7 +9,8 @@ import { useApp } from './store.tsx';
 import { defaultSource, recordingPrefs } from './preferences';
 import { agendaFromEvent, eventNow, useUpcoming } from './upcoming';
 import { MediaAccessError, type MediaAccessFailure } from '../audio/permissions';
-import type { RecordingMode } from '../domain/meeting';
+import type { Meeting, RecordingMode } from '../domain/meeting';
+import type { AgendaItem } from '../domain/agenda';
 import type { ServerEvent } from '../integrations/calendar';
 
 let lastError: MediaAccessFailure | string | null = null;
@@ -59,5 +60,64 @@ export function useQuickRecord(): (eventId?: string) => Promise<void> {
       }
     },
     [startRecording, go, upcoming.events],
+  );
+}
+
+/* ---------- "Take notes": record the call with the live draft and a notes field ---------- */
+
+let needLiveModel = false;
+const offerListeners = new Set<() => void>();
+/** Take notes was pressed with no live speech model: Home offers to download one. */
+export function setLiveModelOffer(on: boolean): void {
+  needLiveModel = on;
+  offerListeners.forEach((l) => l());
+}
+export function useLiveModelOffer(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      offerListeners.add(l);
+      return () => offerListeners.delete(l);
+    },
+    () => needLiveModel,
+  );
+}
+
+/**
+ * Start "Take notes": a Call recording (mic + call) with live transcription on,
+ * even when the live switch is off. No live model yet: nothing starts and Home
+ * offers to download one.
+ */
+export function useTakeNotes(): (plan: { title: string; agenda?: AgendaItem[]; calendarSource?: Meeting['calendarSource'] } | { eventId: string; title?: string }) => Promise<void> {
+  const { startRecording, go, liveChoice } = useApp();
+  const upcoming = useUpcoming();
+  return useCallback(
+    async (plan) => {
+      setStartError(null);
+      if (!liveChoice) {
+        setLiveModelOffer(true);
+        go({ name: 'home' });
+        return;
+      }
+      setLiveModelOffer(false);
+      let title = '';
+      let agenda: AgendaItem[] = [];
+      let calendarSource: Meeting['calendarSource'];
+      if ('eventId' in plan) {
+        const ev = upcoming.events.find((e) => e.id === plan.eventId);
+        if (ev) ({ title, agenda, calendarSource } = fromEvent(ev, 'dual'));
+        else title = plan.title ?? '';
+      } else {
+        ({ title } = plan);
+        agenda = plan.agenda ?? [];
+        calendarSource = plan.calendarSource;
+      }
+      try {
+        await startRecording(title, 'dual', agenda, { notes: true, ...(calendarSource ? { calendarSource } : {}) });
+      } catch (e) {
+        setStartError(errorOf(e));
+        go({ name: 'home' });
+      }
+    },
+    [startRecording, go, liveChoice, upcoming.events],
   );
 }

@@ -107,7 +107,8 @@ import { coreCall, isCoreApp } from '../platform/core';
 import {
   ALREADY_RECORDING_MESSAGE, RECORDING_CHANGED, assertNotRecording, coreRecordingNow, discardUnlessRecording, type CoreRecording,
 } from './core-recording';
-import { recordingPrefs, wrapPrefs, keepAudio, calendarPrefs, useSaved } from './preferences';
+import { notesKnownSupported } from './notes';
+import { enabledWrapSteps, recordingPrefs, wrapPrefs, keepAudio, calendarPrefs, useSaved } from './preferences';
 import { StopTrace, formatStopTrace, nextPaint } from '../domain/stop-trace';
 
 /**
@@ -147,8 +148,8 @@ const LEGACY_TABS: Record<string, SettingsTab> = {
 };
 
 /** Meeting screen tabs (the wrap-up steps, revisited). */
-export type MeetingTab = 'transcript' | 'summary' | 'gitlab' | 'calendar' | 'export';
-const MEETING_TABS: MeetingTab[] = ['transcript', 'summary', 'gitlab', 'calendar', 'export'];
+export type MeetingTab = 'transcript' | 'notes' | 'gitlab' | 'calendar' | 'export';
+const MEETING_TABS: MeetingTab[] = ['transcript', 'notes', 'gitlab', 'calendar', 'export'];
 
 export type Route =
   | { name: 'home' }
@@ -162,13 +163,25 @@ export type Route =
   /** First-run setup (steps 1–7). */
   | { name: 'setup'; step?: number };
 
+/**
+ * Where Stop leads: the notes, in the guided wrap-up when it is on and has the
+ * notes step. Without notes (no core, or an older one) as before 0.4.0.
+ */
+function afterStop(id: string, guide: boolean): Route {
+  const notes = notesKnownSupported();
+  if (guide) return notes && enabledWrapSteps(wrapPrefs()).includes('summary') ? { name: 'wrapup', id, step: 'summary' } : { name: 'wrapup', id };
+  return notes ? { name: 'detail', id, tab: 'notes' } : { name: 'detail', id };
+}
+
 /** The route a location hash names. */
 export function routeFromHash(h: string): Route {
   if (h.startsWith('#/meeting/')) {
     const [path, rawQuery] = h.slice(10).split('?q=');
     const [rawId, rawTab] = (path ?? '').split('/');
     const q = rawQuery ? decodeURIComponent(rawQuery) : undefined;
-    const tab = MEETING_TABS.includes(rawTab as MeetingTab) ? (rawTab as MeetingTab) : undefined;
+    // Links from before 0.4.0 name the Summary tab; Notes took its place.
+    const named = rawTab === 'summary' ? 'notes' : rawTab;
+    const tab = MEETING_TABS.includes(named as MeetingTab) ? (named as MeetingTab) : undefined;
     return { name: 'detail', id: decodeURIComponent(rawId ?? ''), ...(q ? { q } : {}), ...(tab ? { tab } : {}) };
   }
   if (h.startsWith('#/wrapup/')) {
@@ -244,7 +257,11 @@ interface AppState {
     title: string,
     mode: RecordingMode,
     agenda?: AgendaItem[],
-    extra?: { calendarSource?: Meeting['calendarSource'] },
+    extra?: {
+      calendarSource?: Meeting['calendarSource'];
+      /** "Take notes": live transcription on even when the live switch is off. */
+      notes?: boolean;
+    },
   ) => Promise<void>;
   /** Mark a moment in the running recording (press M); returns it. */
   addMoment: (label?: string) => Promise<Moment | null>;
@@ -628,8 +645,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     const sync = () => {
       const h = window.location.hash;
       const r = routeFromHash(h);
-      // Old links (#/new, #/calendar, old settings tabs) show their new address.
-      if (/^#\/(new|calendar)$/.test(h) || (h.startsWith('#/settings/') && hashOf(r) !== h)) {
+      // Old links (#/new, #/calendar, old settings tabs, the Summary tab) show their new address.
+      if (/^#\/(new|calendar)$/.test(h) || (/^#\/(settings\/|meeting\/[^/?]+\/summary)/.test(h) && hashOf(r) !== h)) {
         history.replaceState(null, '', hashOf(r));
       }
       setRoute(r);
@@ -806,9 +823,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
    * only shows on Active Meeting and never affects the recording.
    */
   const startLive = useCallback(
-    async (id: string, source: TrackSpec['source'] | NativeRecorder) => {
+    async (id: string, source: TrackSpec['source'] | NativeRecorder, force = false) => {
       const choice = liveChoiceRef.current;
-      if (!isDesktopApp() || !getLiveEnabled() || !choice) return;
+      if (!isDesktopApp() || !(force || getLiveEnabled()) || !choice) return;
       const transcriber = new LiveTranscriber(id, choice.id, language);
       transcriber.onUpdate(setLive);
       if (source instanceof NativeRecorder && isCoreApp()) {
@@ -870,9 +887,10 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       title: string,
       mode: RecordingMode,
       agenda: AgendaItem[] = [],
-      extra: { calendarSource?: Meeting['calendarSource'] } = {},
+      extra: { calendarSource?: Meeting['calendarSource']; notes?: boolean } = {},
     ) => {
       setRecordingError(null);
+      const liveOn = !!extra.notes || getLiveEnabled();
       // The core records for another window: that one is stopped on Home, never
       // replaced by a recorder of this window (which the desktop window may not have).
       const running = await coreRecordingNow();
@@ -943,7 +961,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
             microphone: mode === 'device' ? undefined : getMicrophoneDevice()?.label,
             output: mode === 'speaker' ? undefined : getSystemOutput() || undefined,
             mirrorPath: saveDisk ? audioMirrorPath(native, NATIVE_MIME_TYPE) : undefined,
-            live: getLiveEnabled() && !!liveChoiceRef.current,
+            live: liveOn && !!liveChoiceRef.current,
             // With the core, the core runs live transcription itself.
             ...(isCoreApp() && liveChoiceRef.current ? { liveModel: liveChoiceRef.current.id, language } : {}),
           });
@@ -953,7 +971,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
           setActiveMeeting(native);
           setElapsedMs(0);
           startDiagnostics(id, mode, now, recorder);
-          void startLive(id, recorder);
+          void startLive(id, recorder, !!extra.notes);
           go({ name: 'active' });
           await refresh();
           return;
@@ -998,7 +1016,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
       try {
         await recorder.startTracks(specs, id, now);
         startDiagnostics(id, mode, now, source);
-        void startLive(id, source);
+        void startLive(id, source, !!extra.notes);
         const meta = await getMeeting(id);
         if (meta) {
           const stored = await readMeta(id).catch(() => null);
@@ -1474,9 +1492,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     if (wrapPrefs().guide) {
       const wrapUp = newWrapUp();
       void updateMeeting(shown.meetingId, { wrapUp }).catch(() => undefined);
-      go({ name: 'wrapup', id: shown.meetingId });
+      go(afterStop(shown.meetingId, true));
     } else {
-      go({ name: 'detail', id: shown.meetingId });
+      go(afterStop(shown.meetingId, false));
     }
   }, [otherRecording, refresh, go]);
 
@@ -1572,9 +1590,9 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
     if (wrapPrefs().guide) {
       const wrapped = { ...updated, wrapUp: newWrapUp() };
       void updateMeeting(updated.id, { wrapUp: wrapped.wrapUp }).catch(() => undefined);
-      go({ name: 'wrapup', id: updated.id });
+      go(afterStop(updated.id, true));
     } else {
-      go({ name: 'detail', id: updated.id });
+      go(afterStop(updated.id, false));
     }
     void refresh().catch(() => undefined);
     // The audio is already on disk when the live mirror kept up; otherwise
@@ -1811,8 +1829,8 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         await deleteMeetingRecord(id).catch(() => undefined);
       } else {
         const durationMs = estimateDurationFromChunks(counts.map((n) => n.length));
-        await saveMeeting({
-          ...m,
+        // Only these fields: a full save could put back notes another window changed meanwhile (M5).
+        await updateMeeting(id, {
           endedAt: m.startedAt + durationMs,
           durationMs,
           durationEstimated: true,

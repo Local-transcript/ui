@@ -1,5 +1,5 @@
 /**
- * Guided wrap-up after Stop (Transcribe → Summary → GitLab → Calendar →
+ * Guided wrap-up after Stop (Transcribe → Notes → GitLab → Calendar →
  * Export). Pure: what each step's state is, where each action item goes by
  * default, and what is left to do (Home "Waiting for you", the meeting's
  * unfinished-steps banner). The steps themselves live on `Meeting.wrapUp`.
@@ -11,7 +11,8 @@ export const WRAP_STEPS: WrapStepId[] = ['transcribe', 'summary', 'gitlab', 'cal
 
 export const WRAP_STEP_LABELS: Record<WrapStepId, string> = {
   transcribe: 'Transcribe',
-  summary: 'Summary',
+  // The step keeps its stored id 'summary'; since 0.4.0 it shows the notes.
+  summary: 'Notes',
   gitlab: 'GitLab',
   calendar: 'Calendar',
   export: 'Export',
@@ -58,6 +59,11 @@ export function pendingTargets(m: Meeting, pretick = true): { gitlab: ActionItem
   };
 }
 
+/** Lines with text in the meeting's notes. */
+function notesLines(m: Meeting): number {
+  return (m.notes?.text ?? '').split('\n').filter((l) => l.trim()).length;
+}
+
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -86,7 +92,8 @@ export function wrapSteps(
       }
       case 'summary': {
         if (marks.summary) return { id, state: marks.summary, detail: marks.summary === 'done' ? 'reviewed' : 'skipped' };
-        return { id, state: 'todo', detail: m.summary ? plural(actionItemsOf(m).length, 'action') : 'to write' };
+        const lines = notesLines(m);
+        return { id, state: 'todo', detail: lines ? plural(lines, 'line') : 'none yet' };
       }
       case 'gitlab': {
         if (marks.gitlab === 'skipped') return { id, state: 'skipped', detail: 'skipped' };
@@ -122,7 +129,7 @@ export function wrapLeftover(m: Meeting, enabled: WrapStepId[], pretick = true):
     parts.push(`${plural(pending.gitlab.length, 'GitLab issue')} ${marks.gitlab === 'skipped' ? 'skipped' : 'not created'}`);
   if (enabled.includes('calendar') && marks.calendar !== 'done' && pending.calendar.length > 0)
     parts.push(`${plural(pending.calendar.length, 'calendar event')} ${marks.calendar === 'skipped' ? 'skipped' : 'not added'}`);
-  if (enabled.includes('summary') && !marks.summary && !m.summary) parts.push('summary not written');
+  if (enabled.includes('summary') && !marks.summary && !m.summary && !notesLines(m)) parts.push('no notes yet');
   if (enabled.includes('export') && !marks.export && !m.exports) parts.push('not exported');
   return parts.length ? parts.join(' · ') : null;
 }

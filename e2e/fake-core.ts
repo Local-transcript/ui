@@ -52,6 +52,12 @@ export class FakeCore {
   live = false;
   /** A core with the 0.3.1 refusal: the meeting it records is never deleted (`RECORDING_ACTIVE`). */
   refuseWhileRecording = false;
+  /** The version `core.hello` says; notes need 0.4.0. */
+  version = '0.4.0';
+  /** A core without `notes.*` (0.3.1): they are unknown methods. */
+  noNotes = false;
+  /** Every `notes.save`: the text and the version it was based on, and what came of it. */
+  noteSaves: Array<{ meetingId: string; text: string; baseVersion: number; result: 'saved' | 'conflict' | 'deleted' }> = [];
   /** Refuse the next call of a method with this message. */
   failNext = new Map<string, string>();
   /** Never answer the next call of a method: it was lost with the core that stopped. */
@@ -303,7 +309,38 @@ export class FakeCore {
   private answer(method: string, p: Row): unknown {
     switch (method) {
       case 'core.hello':
-        return { name: 'local-transcript-core' };
+        return { name: 'local-transcript-core', version: this.version, protocol: 1 };
+
+      case 'notes.get': {
+        if (this.noNotes) throw `Unknown method: ${method}`;
+        const row = this.table({ store: 'meetings' }).get(String(p.meetingId));
+        if (!row) throw `Meeting not found: ${String(p.meetingId)}`;
+        const n = (row.notes ?? {}) as Row;
+        return { text: n.text ?? '', version: n.version ?? 0, updatedAt: n.updatedAt ?? 0, view: [] };
+      }
+      case 'notes.save': {
+        if (this.noNotes) throw `Unknown method: ${method}`;
+        const meetingId = String(p.meetingId);
+        const text = String(p.text ?? '');
+        const baseVersion = Number(p.baseVersion);
+        const row = this.table({ store: 'meetings' }).get(meetingId);
+        if (!row) {
+          this.noteSaves.push({ meetingId, text, baseVersion, result: 'deleted' });
+          return { version: 0, deleted: true };
+        }
+        const n = (row.notes ?? { text: '', version: 0 }) as { text: string; version: number };
+        if (baseVersion !== n.version) {
+          this.noteSaves.push({ meetingId, text, baseVersion, result: 'conflict' });
+          // As the real core; the shell passes on only the message.
+          throw 'The notes changed since you read them.';
+        }
+        const version = n.version + 1;
+        row.notes = { text, version, updatedAt: this.now() };
+        this.noteSaves.push({ meetingId, text, baseVersion, result: 'saved' });
+        this.emit('meeting.notes', { meetingId, version });
+        this.emit('meeting.changed', { id: meetingId, change: 'notes' });
+        return { version };
+      }
       case 'core.shutdown':
         if (this.busy || this.recording) throw 'The core is busy (transcribing or downloading); try again when it is idle.';
         if (this.newerCore) this.old = false;
@@ -354,11 +391,15 @@ export class FakeCore {
       case 'db.put':
       case 'db.putIfUnchanged': {
         const row = (p.value ?? p.record) as Row;
-        this.table(p).set(String(row.id ?? row.key), row);
+        // As the real core: a client write keeps the notes the core holds.
+        const held = p.store === 'meetings' ? this.table(p).get(String(row.id))?.notes : undefined;
+        const { notes: _sent, ...rest } = row;
+        this.table(p).set(String(row.id ?? row.key), held === undefined ? rest : { ...rest, notes: held });
         return true;
       }
       case 'db.patch': {
-        const row = { ...this.table(p).get(String(p.key ?? p.id)), ...((p.patch ?? p.value) as Row) };
+        const { notes: _sent, ...change } = (p.patch ?? p.value) as Row;
+        const row = { ...this.table(p).get(String(p.key ?? p.id)), ...change };
         this.table(p).set(String(p.key ?? p.id), row);
         return row;
       }

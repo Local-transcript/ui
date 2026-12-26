@@ -979,6 +979,12 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
 .room-side { display: flex; flex-direction: column; gap: var(--space-2xl); min-width: 0; }
 .room-side > .card { margin-bottom: 0; }
 .room-note { margin: 0; font-weight: var(--weight-bold); font-size: var(--fs-body-sm); }
+.notes-card .card-title .notes-status { margin-left: auto; }
+.notes-field { display: block; width: 100%; min-height: 160px; resize: vertical; line-height: 1.5; white-space: pre-wrap; }
+.notes-message { margin: 0 0 var(--space-sm); padding: var(--space-sm) var(--space-md); border-left: var(--edge) solid var(--hot); background: var(--paper); color: var(--ink); }
+.notes-old { margin: 0; }
+.earlier-summary { margin-top: var(--space-2xl); }
+.earlier-summary > summary { cursor: pointer; font-weight: var(--weight-bold); }
 .room-agenda { list-style: none; margin: 0; padding: 0; }
 .room-agenda li { display: flex; align-items: center; gap: var(--space-md); padding: var(--space-sm) 0; }
 .room-agenda li + li { border-top: var(--rule-line); }
