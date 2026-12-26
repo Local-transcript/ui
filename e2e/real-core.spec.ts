@@ -23,6 +23,7 @@ let root = '';
 let core: TestCore;
 let llm: Server | undefined;
 const llmRequests: string[] = [];
+let llmBase = '';
 
 /** A 4 s 16 kHz mono WAV: speech-like bursts of a falling tone. */
 function wav(): Buffer {
@@ -74,11 +75,14 @@ test.beforeAll(async () => {
           return void res.writeHead(201).end(JSON.stringify({ iid: 5, web_url: 'https://gitlab.test/team/notes/-/issues/5' }));
         return void res.writeHead(404).end('{"message":"404"}');
       }
+      // Fill in notes (core 0.4.0): the AI answers only with `after N:` additions.
+      if (body.includes('numbered note lines')) return void res.end(JSON.stringify({ choices: [{ message: { content: 'after 1: Ana ships it on Friday.' } }] }));
       res.end(JSON.stringify({ choices: [{ message: { content: '# TL;DR\nThe core summarized this.\n# Key points\n- Point one\n# Action items\n- Ana: ship it' } }] }));
     });
   });
   await new Promise<void>((r) => llm!.listen(0, '127.0.0.1', () => r()));
   const port = (llm.address() as { port: number }).port;
+  llmBase = `http://127.0.0.1:${port}/v1`;
   await core.call('settings.set', {
     key: 'gitlab-config',
     value: { url: `http://127.0.0.1:${port}`, project: 'team/notes', token: 'glpat-test', target: 'wiki', branch: 'main' },
@@ -174,11 +178,30 @@ test('the old webview data moves into the core; play, transcribe, reopen, delete
     .poll(() => readFile(join(root, 'folders', 'Legacy-standup-legacy-1', 'transcript.txt'), 'utf8').catch(() => ''))
     .toContain('Hello from the core');
 
-  // 4b. Summarize: the core reads the transcript and calls the assistant.
+  // 4b. Fill in notes (core 0.4.0): the owner's line stays; the core sends it
+  // with the transcript to the assistant and places its point, grey, under it.
   await page.getByRole('tab', { name: /Notes/ }).click();
-  await page.getByRole('button', { name: 'Summarize with LLM' }).click();
-  await expect(page.getByText('The core summarized this.')).toBeVisible({ timeout: 15_000 });
-  expect(llmRequests.some((r) => r.startsWith('POST /v1/chat/completions') && r.includes('Hello from the core'))).toBe(true);
+  await expect(page.getByRole('button', { name: 'Summarize with LLM' })).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Your notes' }).fill('Ship plan');
+  await page.getByRole('button', { name: 'Fill in notes' }).click();
+  const filled = page.getByRole('region', { name: 'Notes with AI points' });
+  await expect(filled.locator('.fill-ai')).toHaveText(/Ana ships it on Friday\./, { timeout: 15_000 });
+  await expect(filled.locator('.fill-owner')).toHaveText(['Ship plan']);
+  const enhance = llmRequests.find((r) => r.startsWith('POST /v1/chat/completions') && r.includes('numbered note lines'))!;
+  expect(enhance).toContain('Hello from the core');
+  expect(enhance).toContain('1: Ship plan');
+  const notes = (await core.call('notes.get', { meetingId: 'legacy-1' })).result as { text: string; enhanced: { blocks: { kind: string; text: string }[] } };
+  expect(notes.text).toBe('Ship plan');
+  expect(notes.enhanced.blocks).toEqual([{ kind: 'owner', text: 'Ship plan' }, { kind: 'ai', text: 'Ana ships it on Friday.' }]);
+  // The assistant is on this computer (127.0.0.1): nothing goes in the network log.
+  expect((await core.networkLog()).filter((e) => /notes/i.test(e.sent))).toEqual([]);
+  await filled.getByRole('button', { name: 'Remove AI point: Ana ships it on Friday.' }).click();
+  await expect(filled.getByRole('button', { name: 'Keep AI point: Ana ships it on Friday.' })).toBeVisible();
+
+  // 4c. The core's summary still works (Summarize stays for older cores): it
+  // reads the transcript and calls the assistant; the Notes tab shows it read-only.
+  await core.call('summary.run', { meetingId: 'legacy-1', config: { preset: 'ollama', baseUrl: llmBase, completionsPath: '/chat/completions', apiKey: '', model: 'llama3.1' } });
+  expect(llmRequests.some((r) => r.startsWith('POST /v1/chat/completions') && !r.includes('numbered note lines') && r.includes('Hello from the core'))).toBe(true);
   const summarized = (await core.call('db.get', { store: 'meetings', key: 'legacy-1' })).result as {
     summary: { keyPoints: string[]; actionItems: string[] };
   };
