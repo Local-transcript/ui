@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import type { FakeCore } from './fake-core';
 import { expect, test } from './fixtures';
 import { installShell, lookCore } from './look-screens';
-import { CONFLICT_MESSAGE, DELETED_MESSAGE, MERGE_HEADING, OLD_CORE_LINE } from '../src/app/notes';
+import { CONFLICT_MESSAGE, DELETED_MESSAGE, MERGE_HEADING, NOTES_MAX_CHARS, OLD_CORE_LINE, TOO_LONG_NOTES_MESSAGE } from '../src/app/notes';
 
 /**
  * Notetaker step A (plan sections 1 and 7): Take notes starts a Call recording
@@ -250,6 +250,32 @@ test.describe('U2 notes while recording', () => {
     await page.waitForTimeout(3_000);
     expect(core.noteSaves.length).toBe(saves);
   });
+});
+
+test.describe('Review 1 finding 2: notes over the core limit', () => {
+  for (const width of [375, 1180]) {
+    test(`${width} px: pasted notes that are too long say so, are not sent, and save once shortened`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const core = notesCore();
+      await open(page, core, '/#/meeting/m1/notes');
+      await expect(field(page)).toBeEditable();
+      const big = `${'x'.repeat(NOTES_MAX_CHARS)}y`;
+      await field(page).fill(big);
+      await expect(page.getByText(TOO_LONG_NOTES_MESSAGE)).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'Not saved: too long' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Copy your notes' })).toBeVisible();
+      await field(page).blur();
+      await page.waitForTimeout(4_000);
+      expect(core.noteSaves.length).toBe(0);
+      await expect(field(page)).toHaveValue(big);
+      await page.screenshot({ path: test.info().outputPath('too-long.png') });
+      await field(page).press('End');
+      await field(page).press('Backspace');
+      await expect(page.getByText(TOO_LONG_NOTES_MESSAGE)).toBeHidden({ timeout: 5_000 });
+      await expect.poll(async () => (await notesOf(core, 'm1')).length, { timeout: 5_000 }).toBe(NOTES_MAX_CHARS);
+      await expect(page.getByRole('button', { name: 'Copy your notes' })).toBeHidden();
+    });
+  }
 });
 
 test.describe('U3 Notes tab', () => {

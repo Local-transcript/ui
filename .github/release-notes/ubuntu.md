@@ -39,7 +39,7 @@ offline after that.
 
 - If you update while a meeting is being recorded, wait a few seconds after you press **Stop** before you delete anything. Deleting in that moment can remove the recording.
 - If the same meeting's notes are open in two windows, a line you delete in one window can come back when the other window saves, and a changed line can show twice (old and new). Remove the extra line by hand.
-- Notes can hold up to 120,000 characters. Longer notes are not saved: the app says so and offers **Copy your notes**.
+- Notes can hold up to 120,000 characters. Longer notes are not saved: the app says so and offers a **Copy** button.
 - Fill in notes does not work yet for very long meetings (notes and transcript together over 120,000 characters). The app says so and changes nothing.
 - If two windows save the same setting at the same instant, one of the two changes is lost.
 - If the start screen stays on "Looking for recordings" for very long, check that the disk or network folder with your old recordings answers. Then close and reopen the app.
