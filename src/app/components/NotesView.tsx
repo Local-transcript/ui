@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Meeting, NotesViewLine } from '../../domain/meeting';
 import { llmConfigProblem, summaryDestination } from '../../integrations/llm';
 import { useApp } from '../store';
-import { NOT_SAVED_MESSAGE, NOTES_CHANGED, type NotesSession } from '../notes';
+import { NOT_SAVED_MESSAGE, NOTES_CHANGED, TOO_LONG_NOTES_MESSAGE, type NotesSession } from '../notes';
 import {
   aiPoints,
   fillIn,
@@ -70,6 +70,10 @@ export function NotesView({
     onRunning(true);
     try {
       await session.flush();
+      if (session.status === 'tooLong') {
+        setMessage(TOO_LONG_NOTES_MESSAGE);
+        return;
+      }
       if (session.status === 'retrying' || session.status === 'unsaved') {
         setMessage(NOT_SAVED_MESSAGE);
         return;

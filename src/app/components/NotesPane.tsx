@@ -44,7 +44,7 @@ export function NotesPane({
         <span className="notes-status small muted" role="status" aria-live="polite">
           {statusText(session)}
         </span>
-        {session?.status === 'deleted' && <CopyButton label="Copy your notes" text={() => session.text} />}
+        {(session?.status === 'deleted' || session?.status === 'tooLong') && <CopyButton label="Copy your notes" text={() => session.text} />}
       </div>
       {session?.message && (
         <p className="notes-message small" role="alert">
@@ -82,6 +82,8 @@ function statusText(s: NotesSession | null): string {
       return 'Saving…';
     case 'retrying':
       return 'Not saved yet';
+    case 'tooLong':
+      return 'Not saved: too long';
     case 'unreadable':
       return 'Could not read';
     case 'deleted':

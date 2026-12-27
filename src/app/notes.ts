@@ -33,6 +33,14 @@ export const CONFLICT_MESSAGE =
 export const DELETED_MESSAGE = 'This meeting was deleted in another window; copy your notes if you need them.';
 export const OLD_CORE_LINE = 'Notes need a newer background part of the app (version 0.4.0 or later). Update the app to take notes.';
 export const NOT_SAVED_MESSAGE = 'Your notes are not saved yet. The app keeps trying.';
+/** The core's limit for notes (`MAX_NOTES_CHARS`), in characters (code points). */
+export const NOTES_MAX_CHARS = 120_000;
+export const TOO_LONG_NOTES_MESSAGE =
+  'Your notes are too long to save (limit 120,000 characters). Nothing is saved until you shorten them, so copy them somewhere if you need all of it.';
+
+/** Over the core's limit? It counts Unicode code points, not UTF-16 units. */
+export const notesTooLong = (text: string): boolean => text.length > NOTES_MAX_CHARS && [...text].length > NOTES_MAX_CHARS;
+const isTooLong = (err: unknown): boolean => /too long/i.test(err instanceof Error ? err.message : String(err));
 
 export interface NotesApi {
   get(meetingId: string): Promise<MeetingNotes>;
@@ -76,7 +84,7 @@ export function mergeNotes(theirs: string, base: string, mine: string): string {
   return start + [...head, ...added].join('\n');
 }
 
-export type NotesStatus = 'loading' | 'saved' | 'unsaved' | 'saving' | 'retrying' | 'deleted' | 'unavailable' | 'unreadable';
+export type NotesStatus = 'loading' | 'saved' | 'unsaved' | 'saving' | 'retrying' | 'tooLong' | 'deleted' | 'unavailable' | 'unreadable';
 
 export interface NotesTiming {
   debounceMs: number;
@@ -160,6 +168,7 @@ export class NotesSession {
     const now = this.now();
     this.lastEdit = now;
     this.dirtySince ??= now;
+    if (!this.saving && notesTooLong(text)) return void this.save(); // shows "too long" at once
     if (!this.saving) this.status = 'unsaved';
     this.schedule();
     this.changed();
@@ -168,8 +177,9 @@ export class NotesSession {
   /** Save now what is not saved yet (blur, window close, leaving the screen). */
   flush(): Promise<void> {
     if (this.stopped || !this.loaded) return Promise.resolve();
-    // A save that failed waits for its retry; flushing again would only hammer the core.
-    const again = (): Promise<void> => (this.status === 'retrying' ? Promise.resolve() : this.flush());
+    // A save that failed waits for its retry, and too long notes wait for the person;
+    // flushing again would only hammer the core or loop.
+    const again = (): Promise<void> => (this.status === 'retrying' || this.status === 'tooLong' ? Promise.resolve() : this.flush());
     if (this.saving) return this.saving.then(again);
     if (!this.dirty()) return Promise.resolve();
     this.clearTimer();
@@ -231,12 +241,21 @@ export class NotesSession {
   private save(): Promise<void> {
     if (this.saving) return this.saving;
     if (this.stopped || this.closed || !this.dirty()) return Promise.resolve();
+    if (notesTooLong(this.text)) {
+      // The core refuses these; wait for the person to shorten them, without retrying.
+      this.clearTimer();
+      this.status = 'tooLong';
+      this.message = TOO_LONG_NOTES_MESSAGE;
+      this.changed();
+      return Promise.resolve();
+    }
     const text = this.text;
     const base = this.baseVersion;
     this.dirtySince = null;
     this.status = 'saving';
     this.changed();
     let retry = false;
+    let tooLong = false;
     const run = async (): Promise<void> => {
       try {
         const r = await this.api.save(this.meetingId, text, base);
@@ -248,8 +267,13 @@ export class NotesSession {
         }
         this.baseText = text;
         this.baseVersion = Number(r.version);
-        if (this.message === NOT_SAVED_MESSAGE) this.message = null;
+        if (this.message === NOT_SAVED_MESSAGE || this.message === TOO_LONG_NOTES_MESSAGE) this.message = null;
       } catch (err) {
+        if (isTooLong(err)) {
+          // Refused for its size (a core with a smaller limit): same as above, no retry.
+          tooLong = true;
+          return;
+        }
         if (isOldCore(err)) {
           this.stopped = true;
           this.status = 'unavailable';
@@ -286,7 +310,10 @@ export class NotesSession {
     this.saving = run().finally(() => {
       this.saving = null;
       if (this.stopped) return this.changed();
-      if (retry) {
+      if (tooLong) {
+        this.status = 'tooLong';
+        this.message = TOO_LONG_NOTES_MESSAGE;
+      } else if (retry) {
         this.message = NOT_SAVED_MESSAGE;
         this.status = 'retrying';
         this.dirtySince ??= this.now();

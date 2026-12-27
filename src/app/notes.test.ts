@@ -4,7 +4,9 @@ import {
   DELETED_MESSAGE,
   MERGE_HEADING,
   NOT_SAVED_MESSAGE,
+  NOTES_MAX_CHARS,
   NotesSession,
+  TOO_LONG_NOTES_MESSAGE,
   OLD_CORE_LINE,
   mergeNotes,
   type NotesApi,
@@ -31,6 +33,7 @@ function fakeCore(start = { text: '', version: 0 }) {
       try {
         if (state.hold) await state.hold;
         if (state.deleted) return { version: 0, deleted: true };
+        if ([...text].length > NOTES_MAX_CHARS) throw new Error(`The notes are too long (limit ${NOTES_MAX_CHARS} characters).`);
         if (base !== state.version) throw new Error('These notes were changed in another window.');
         state.text = text;
         state.version++;
@@ -212,6 +215,50 @@ describe('NotesSession', () => {
     s.edit('my notes!');
     await vi.advanceTimersByTimeAsync(10_000);
     expect(core.calls).toHaveLength(1);
+  });
+
+  it('notes over the core limit: says so at once, never sends or retries, and saves once shortened', async () => {
+    const core = fakeCore({ text: 'kept', version: 1 });
+    const s = await opened(core.api);
+    const big = 'x'.repeat(NOTES_MAX_CHARS + 1);
+    s.edit(big);
+    expect(s.status).toBe('tooLong');
+    expect(s.message).toBe(TOO_LONG_NOTES_MESSAGE);
+    await s.flush(); // blur / window close: returns, does not loop
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(core.calls).toHaveLength(0);
+    expect(s.text).toBe(big); // nothing typed is dropped from the field
+    expect(core.state.text).toBe('kept');
+    s.edit('x'.repeat(NOTES_MAX_CHARS));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(core.calls).toHaveLength(1);
+    expect(core.state.text).toHaveLength(NOTES_MAX_CHARS);
+    expect(s.status).toBe('saved');
+    expect(s.message).toBeNull();
+  });
+
+  it('counts characters like the core: 120 000 emoji fit, one more does not', async () => {
+    const core = fakeCore();
+    const s = await opened(core.api);
+    s.edit('😀'.repeat(NOTES_MAX_CHARS)); // 240 000 UTF-16 units
+    await s.flush();
+    expect(s.status).toBe('saved');
+    s.edit('😀'.repeat(NOTES_MAX_CHARS + 1));
+    expect(s.status).toBe('tooLong');
+  });
+
+  it('a core that refuses the notes as too long is not asked again and again', async () => {
+    const core = fakeCore({ text: '', version: 0 });
+    core.api.save = vi.fn(async () => {
+      throw new Error('The notes are too long (limit 100000 characters).');
+    });
+    const s = await opened(core.api);
+    s.edit('a smaller core limit');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(core.api.save).toHaveBeenCalledTimes(1);
+    expect(s.status).toBe('tooLong');
+    expect(s.message).toBe(TOO_LONG_NOTES_MESSAGE);
+    expect(s.text).toBe('a smaller core limit');
   });
 
   it('an old core without notes: unavailable with one plain line', async () => {
