@@ -1,9 +1,20 @@
 ## Local Transcriber {{VERSION}} for Windows
 
-Private, on-device meeting recorder and transcriber. Your audio stays on your computer unless you set up your own transcription server. If you choose an online service for summaries, the transcript goes to it. No telemetry or analytics. It goes online only for things you use or set up: the model download, Chat, your calendar, GitLab and other integrations.
+Private, on-device meeting recorder and transcriber. Your audio stays on your computer unless you set up your own transcription server. If you choose an online service for summaries or Fill in notes, the transcript (and for Fill in notes, your notes) goes to it. No telemetry or analytics. It goes online only for things you use or set up: the model download, Chat, your calendar, GitLab and other integrations.
 
 **Download → run → record.** Transcription is built in: the first time you click
 **Transcribe**, the app downloads its speech model once (~550 MB) and works offline after that.
+
+### New in 0.4.0
+
+- **Take notes.** Press **Take notes** on Home, or on the calendar reminder when a meeting starts. It records the call with the live transcript on, even if live transcription is switched off in Settings. Without a live speech model, the app offers **Download base** and starts nothing.
+- **Your notes beside the transcript.** Type rough notes while it records. They save by themselves within about 2 seconds, and when you leave the field or close the window.
+- **A Notes tab.** After **Stop** the meeting opens on **Notes**: your notes, then the transcript. Notes stay editable later. A summary from an older version is still shown, read-only, under **Earlier summary**.
+- **Fill in notes.** One button asks the AI you chose in Settings to add what the transcript has and your notes miss. Your own lines stay exactly as typed; the AI points are grey and marked **AI**, and each one can be removed or kept. With an online AI, the app warns you first, and the request is listed in Network activity.
+- **Save to Obsidian** (Settings → After recording, off by default). Pick your vault folder, and each meeting becomes one Markdown note there: date, title, people, your notes, AI points marked as AI, and the transcript folded. The note is updated when the notes change. If you changed the note in Obsidian, the app keeps your version and saves its own next to it as "(app copy)".
+- **Notes in your files.** Exports (Markdown, text, JSON) and the meeting folder (`notes.md`) include the notes.
+
+**Privacy of notes:** your notes stay on this computer. They leave it only when you press **Fill in notes** with an online AI (your notes and the transcript go to that service), or when your Obsidian vault is synced (Obsidian Sync or a cloud folder uploads the note; the app itself sends nothing).
 
 ### New in 0.3.1
 
@@ -33,6 +44,10 @@ Private, on-device meeting recorder and transcriber. Your audio stays on your co
 
 <details><summary>Known problems, planned for a later release</summary>
 
+- If you update while a meeting is being recorded, wait a few seconds after you press **Stop** before you delete anything. Deleting in that moment can remove the recording.
+- If the same meeting's notes are open in two windows, a line you delete in one window can come back when the other window saves, and a changed line can show twice (old and new). Remove the extra line by hand.
+- Notes can hold up to 120,000 characters. Longer notes are not saved: the app says so and offers **Copy your notes**.
+- Fill in notes does not work yet for very long meetings (notes and transcript together over 120,000 characters). The app says so and changes nothing.
 - If two windows save the same setting at the same instant, one of the two changes is lost.
 - If the start screen stays on "Looking for recordings" for very long, check that the disk or network folder with your old recordings answers. Then close and reopen the app.
 </details>
