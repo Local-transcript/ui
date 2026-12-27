@@ -26,6 +26,7 @@ offline after that.
 
 <details><summary>Known problems, planned for a later release</summary>
 
+- If you update while a meeting is being recorded, wait a few seconds after you press **Stop** before you delete anything. Deleting in that moment can remove the recording.
 - If two windows save the same setting at the same instant, one of the two changes is lost.
 - If the start screen stays on "Looking for recordings" for very long, check that the disk or network folder with your old recordings answers. Then close and reopen the app.
 - AppImage: close the window of the old version before you open the new one. If both are open, the start can take a few seconds longer.
