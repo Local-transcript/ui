@@ -127,16 +127,9 @@ npm run build         # frontend only (dist/)
 
 ### LLM setup
 
-Settings → **AI assistant**: preset (OpenAI-compatible API, local Ollama, Open WebUI,
-**OpenCode (local agent)**, custom), base URL, completions path, optional API key, model. **Test connection**
-sends a one-word probe. Note: this is the one feature that sends transcript text
-off-device unless you point it at local Ollama.
+Settings → **Summaries** (**AI assistant**): preset (local Ollama, local agent CLI — **Claude Code**, **Antigravity**, **Codex**, or **OpenCode** — OpenAI-compatible API, Claude API key, Open WebUI, or Custom), base URL, completions path, optional API key, model. **Test connection** verifies the endpoint or local CLI. Note: this is the one feature that sends transcript text off-device unless you point it at local Ollama.
 
-The **OpenCode** preset needs the desktop app and an installed OpenCode CLI: it runs
-headless `opencode run` with your OpenCode login and the `provider/model` id you enter
-(see `opencode models`), so no URL or key is required. Meeting Detail → **Summarize
-with LLM** / **Re-summarize** then writes the summary + key points onto the meeting
-(`Meeting.summary { text, keyPoints, model, createdAt }`).
+Local agent CLI presets need the desktop app and the corresponding CLI already signed in on your machine (`claude`, `agy`, `codex`, or `opencode`), so no URL or API key is required. Claude Code, Antigravity, and Codex save each summary as a session you can resume from your terminal. Meeting Detail → **Summarize with LLM** / **Re-summarize** writes the summary + key points onto the meeting (`Meeting.summary`).
 
 ### GitLab setup
 
@@ -191,8 +184,8 @@ all run on this computer. It goes online **only when you click something**:
 | GitLab sharing | You click Upload / Test connection / Create GitLab issues / Post to wiki / Load my projects & groups / Load members; the issue step also lists project members and refreshes issue states | Your GitLab server |
 | Company calendar | You open Calendar, test, detect or approve an event (invitees you typed get the server's invitation e-mail) | Your calendar server |
 | Transcription server (Open WebUI) | You turned it on in Settings → Models and click Transcribe / Test connection (or Transcribe after recording is on): the recording's speech goes there as 16 kHz WAV pieces | The server you configured |
-| LLM summary | You click Summarize (Ollama stays local; API/Open WebUI/OpenCode/Claude Code send the transcript to that provider) | The endpoint you configured |
-| Chat | You click Connect in Chat and send a message: what you write goes out, and the agent sends the earlier messages of that chat along. Recordings and transcripts are not added; text you paste is. If you allow look changes, the current look and the names of your saved looks go out too, when the agent asks for them; without that they are not sent. Claude Code adds basic details to each request: the chat folder's full path (it normally contains your computer user name), the system version, the date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. A proxy that your traffic goes through (for example a company one) can also read them. Chat can refuse to run, see below. Opening Chat only looks for the agent on this computer | Anthropic, through your own Claude Code and its account |
+| LLM summary | You click Summarize or Fill in notes (Ollama stays local; API/Open WebUI/OpenCode/Claude Code/Antigravity/Codex send the transcript to that provider; Antigravity lists available models via `agy models` only when you click **Load models** or **Test connection**) | The endpoint or CLI provider you configured |
+| Chat | You click Connect in Chat and send a message: what you write goes out, and the agent sends the earlier messages of that chat along. Recordings and transcripts are not added; text you paste is. If you allow look changes, the current look and the names of your saved looks go out too, when the agent asks for them; without that they are not sent. Claude Code adds basic details to each request: the chat folder's full path (it normally contains your computer user name), the system version, the date, a device id and a note identifying your account. If a company manages Claude Code, its rules still apply and it can see messages. A proxy that your traffic goes through (for example a company one) can also read them. Chat can refuse to run, see below. Opening Chat only looks for the agent on this computer | Anthropic (Claude Code), Google (Antigravity), or OpenAI (Codex), through your own CLI and its account |
 
 **When Chat refuses.** Claude Code applies an `env` block (settings it reads as environment
 variables) from some of its own files to every message: it could add web search or send your

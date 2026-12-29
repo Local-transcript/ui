@@ -91,6 +91,7 @@ pub fn run() {
             export::native_reveal_export,
             system::native_system_info,
             system::native_storage_usage,
+            system::native_obsidian_detect,
             system::native_pick_folder,
             system::native_set_storage_dir,
             system::native_keep_awake,

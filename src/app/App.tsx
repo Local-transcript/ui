@@ -4,6 +4,7 @@ import { modelChipLabel } from '../asr/model-manager';
 import { remoteAsrActive, remoteAsrLabel } from '../integrations/remote-asr';
 import { Home } from './screens/Home.tsx';
 import { Library } from './screens/Library.tsx';
+import { Notetaker } from './screens/Notetaker.tsx';
 import { RecordingRoom } from './screens/RecordingRoom.tsx';
 import { MeetingScreen } from './screens/MeetingScreen.tsx';
 import { WrapUp } from './screens/WrapUp.tsx';
@@ -19,11 +20,14 @@ import { AGENT_ACTION_EVENT, AGENT_STATE_EVENT } from '../platform/agent';
 import { ChatPanel } from './components/ChatPanel.tsx';
 import { drawAnswer, isUnread, LOOK_CHANGED, readLookAgain, restoreStandardLook } from './look';
 import { loadAppearance } from './theme';
-import { pollCoreEvents } from '../platform/core';
+import { pollCoreEvents, isCoreApp } from '../platform/core';
 import { RECORDING_CHANGED } from './core-recording';
 import { dismissSaveRefusal, saveRefusal, watchSaveRefusal } from '../platform/save-refusal';
 import { flushAllNotes, NOTES_EVENT, notesChangedElsewhere, useNotesSupport } from './notes';
 import { OBSIDIAN_EVENT, obsidianWritten, type ObsidianToast } from './obsidian';
+import { NOTETAKER_CHANGED_EVENT, NOTETAKER_STATE_EVENT, notetakerStore, useNotetaker } from './notetaker';
+import { GOOGLE_CHANGED_EVENT, applyGoogleStatusEvent, refreshGoogleStatus } from '../integrations/google';
+import { formatNotetakerDuration } from '../domain/notetaker';
 
 /** Keys as <kbd> chips ("Ctrl N"). */
 export function Keys({ binding }: { binding: string }): React.JSX.Element {
@@ -47,8 +51,15 @@ function Shell(): React.JSX.Element {
   const quickRecord = useQuickRecord();
   const takeNotes = useTakeNotes();
   const notesOk = useNotesSupport();
+  const nt = useNotetaker();
   const [obsidianToast, setObsidianToast] = useState<ObsidianToast | null>(null);
   usePrefsVersion();
+  useEffect(() => {
+    if (isCoreApp()) {
+      void notetakerStore.refreshStatus();
+      void refreshGoogleStatus();
+    }
+  }, []);
   useEffect(() => {
     let running = false;
     const refresh = async (): Promise<void> => {
@@ -62,11 +73,22 @@ function Shell(): React.JSX.Element {
         if (events.some((event) => event.type === 'recording.state')) window.dispatchEvent(new Event(RECORDING_CHANGED));
         // Notes saved anywhere: each open notes field reads its meeting's notes again.
         if (events.some((event) => event.type === NOTES_EVENT)) notesChangedElsewhere();
+        // Mind Flow (Notetaker) state/list updates.
+        for (const event of events) {
+          if (event.type === NOTETAKER_STATE_EVENT || event.type === NOTETAKER_CHANGED_EVENT) {
+            void notetakerStore.onCoreEvent(event as { type?: string; id?: string; phase?: string });
+          }
+        }
         // The core wrote a meeting into the Obsidian vault (or could not).
         for (const event of events) {
           if (event.type !== OBSIDIAN_EVENT) continue;
           const toast = obsidianWritten(event as Record<string, unknown>);
           if (toast) setObsidianToast(toast);
+        }
+        for (const event of events) {
+          if (event.type === GOOGLE_CHANGED_EVENT) {
+            applyGoogleStatusEvent(event as Record<string, unknown>);
+          }
         }
         if (events.some((event) => event.type === 'look.changed')) {
           try {
@@ -104,6 +126,11 @@ function Shell(): React.JSX.Element {
         // Also while typing: right after the chat made an ugly look, the cursor is in its message field.
         e.preventDefault();
         void restoreStandardLook();
+        return;
+      }
+      if (matches(e, keys.notetaker)) {
+        e.preventDefault();
+        void notetakerStore.toggle();
         return;
       }
       if (matches(e, keys.record)) {
@@ -194,6 +221,7 @@ function Shell(): React.JSX.Element {
     : modelMeta.state === 'ready' ? 'ready' : modelMeta.state === 'downloading' ? 'working' : '';
   const onHome = route.name === 'home';
   const onLibrary = route.name === 'library' || route.name === 'detail' || route.name === 'wrapup';
+  const onNotetaker = route.name === 'notetaker';
 
   // Chat with the user's own agent: beside the screen, or in its place on a
   // narrow window (`.has-chat` in styles.css), where going to a screen closes it.
@@ -243,6 +271,14 @@ function Shell(): React.JSX.Element {
         </button>
         <button
           type="button"
+          className={`navlink${onNotetaker ? ' active' : ''}`}
+          aria-current={onNotetaker ? 'page' : undefined}
+          onClick={() => go({ name: 'notetaker' })}
+        >
+          Notetaker
+        </button>
+        <button
+          type="button"
           className={`navlink${route.name === 'settings' ? ' active' : ''}`}
           aria-current={route.name === 'settings' ? 'page' : undefined}
           onClick={() => go({ name: 'settings' })}
@@ -260,6 +296,26 @@ function Shell(): React.JSX.Element {
           Chat
         </button>
         <span className="topbar-fill" aria-hidden="true" />
+        {nt.status.active ? (
+          <button
+            type="button"
+            className={`cell mindflow-chip${nt.status.active.phase === 'paused' ? ' paused' : ''}`}
+            title="Open Mind Flow (Notetaker)"
+            onClick={() => go({ name: 'notetaker', id: nt.status.active?.id })}
+          >
+            <span className="lamp" aria-hidden="true" />
+            MIND FLOW {nt.status.active.phase === 'paused' ? 'PAUSED' : ''} {formatNotetakerDuration(nt.status.active.elapsedMs)}
+          </button>
+        ) : nt.status.processingIds.length > 0 ? (
+          <button
+            type="button"
+            className="cell busy-chip mindflow-chip"
+            title="Open Mind Flow (Notetaker)"
+            onClick={() => go({ name: 'notetaker', id: nt.status.processingIds[0] })}
+          >
+            MIND FLOW [~] Preparing
+          </button>
+        ) : null}
         {running.map((id) => (
           <button
             key={id}
@@ -304,9 +360,11 @@ function Shell(): React.JSX.Element {
 
       <div className="workspace">
         <main className="main">
-          <div className={`container${route.name === 'home' || route.name === 'library' || route.name === 'detail' || route.name === 'active' || route.name === 'settings' || route.name === 'wrapup' ? ' wide' : ''}`}>
+          <div className={`container${route.name === 'home' || route.name === 'library' || route.name === 'notetaker' || route.name === 'detail' || route.name === 'active' || route.name === 'settings' || route.name === 'wrapup' ? ' wide' : ''}`}>
             {route.name === 'active' ? (
               <RecordingRoom />
+            ) : route.name === 'notetaker' ? (
+              <Notetaker id={route.id} />
             ) : route.name === 'detail' ? (
               <MeetingScreen id={route.id} query={route.q} tab={route.tab} />
             ) : route.name === 'wrapup' ? (
@@ -369,7 +427,34 @@ function Shell(): React.JSX.Element {
               </button>
             </div>
           )}
-          {obsidianToast && (obsidianToast.kind === 'error' || (!finished && !reminder)) && (
+          {nt.readyToast && !onNotetaker && !finished && (
+            <div className="notice-toast" role="status" aria-label="Mind Flow ready">
+              <span>Mind Flow transcript ready: {nt.readyToast.title}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  const id = nt.readyToast!.id;
+                  notetakerStore.dismissToast();
+                  go({ name: 'notetaker', id });
+                }}
+              >
+                Open
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => notetakerStore.dismissToast()}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {nt.error && !onNotetaker && (
+            <div className="error-toast" role="alert" aria-label="Mind Flow error">
+              <span>{nt.error}</span>
+              <button type="button" className="btn btn-sm" onClick={() => notetakerStore.clearError()}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {obsidianToast && (obsidianToast.kind === 'error' || (!finished && !reminder && !nt.readyToast)) && (
             <div
               className={obsidianToast.kind === 'error' ? 'error-toast' : 'notice-toast'}
               role={obsidianToast.kind === 'error' ? 'alert' : 'status'}

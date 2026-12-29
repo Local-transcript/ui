@@ -35,6 +35,9 @@ import {
 import { Keys, useShortcuts } from '../App.tsx';
 import { formatClock } from '../../audio/player';
 import { useQuickRecord } from '../quick-record';
+import { obsidianConfig } from '../obsidian';
+import { useGoogleStatus } from '../../integrations/google';
+import { isCoreApp } from '../../platform/core';
 
 const STEPS = ['Welcome', 'Microphone', 'Calls & computer audio', 'Speech model', 'Try it', 'Your files'];
 const LANGS: Array<[string, string]> = [
@@ -772,6 +775,8 @@ function TryStep({ back, next }: { back: () => void; next: () => void }): React.
 
 function FilesStep({ back, next }: { back: () => void; next: () => void }): React.JSX.Element {
   const { storageDir, go, gitlabConfig, calendarConfig, llmConfig } = useApp();
+  const google = useGoogleStatus();
+  const obs = isCoreApp() ? obsidianConfig() : null;
   const [guide, setGuide] = useState(wrapPrefs().guide);
   const [auto, setAuto] = useState(autoTranscribeEnabled());
   const [keep, setKeep] = useState<KeepAudio>(keepAudio());
@@ -850,6 +855,34 @@ function FilesStep({ back, next }: { back: () => void; next: () => void }): Reac
         <div className="card-title">
           <strong>Used by the wrap-up · optional</strong>
         </div>
+        {obs && (
+          <div className="check-line">
+            <span className="grow">
+              <b>Obsidian</b>{' '}
+              {obs.enabled && obs.vaultDir ? (
+                <small className="muted">[x] {obs.vaultDir}</small>
+              ) : obs.vaultDir ? (
+                <small className="muted">vault set (off)</small>
+              ) : null}
+            </span>
+            <button type="button" className="btn btn-sm" onClick={() => { save(); go({ name: 'settings', tab: 'integrations' }); }}>
+              {obs.vaultDir ? 'Change' : 'Set up'}
+            </button>
+          </div>
+        )}
+        {isCoreApp() && (
+          <div className="check-line">
+            <span className="grow">
+              <b>Google (Calendar &amp; Gmail)</b>{' '}
+              {google.connected ? (
+                <small className="muted">[x] {google.email ?? 'connected'}</small>
+              ) : null}
+            </span>
+            <button type="button" className="btn btn-sm" onClick={() => { save(); go({ name: 'settings', tab: 'integrations' }); }}>
+              {google.connected ? 'Change' : 'Connect'}
+            </button>
+          </div>
+        )}
         <div className="check-line">
           <span className="grow">
             <b>GitLab</b> {gitlabConfig.token ? <small className="muted">connected</small> : null}
@@ -860,15 +893,16 @@ function FilesStep({ back, next }: { back: () => void; next: () => void }): Reac
         </div>
         <div className="check-line">
           <span className="grow">
-            <b>Calendar (CalDAV, Exchange)</b> {calendarConfig.serverUrl ? <small className="muted">set up</small> : null}
+            <b>Calendar (CalDAV, Exchange, Google)</b>{' '}
+            {calendarConfig.serverUrl || calendarConfig.provider === 'google' ? <small className="muted">set up</small> : null}
           </span>
           <button type="button" className="btn btn-sm" onClick={() => { save(); go({ name: 'settings', tab: 'integrations' }); }}>
-            {calendarConfig.serverUrl ? 'Change' : 'Connect'}
+            {calendarConfig.serverUrl || calendarConfig.provider === 'google' ? 'Change' : 'Connect'}
           </button>
         </div>
         <div className="check-line">
           <span className="grow">
-            <b>Summaries · Ollama, Claude or OpenCode</b> <small className="muted">{llmConfig.model ? llmConfig.model : ''}</small>
+            <b>Summaries · Ollama, CLI agent or API</b> <small className="muted">{llmConfig.model ? llmConfig.model : ''}</small>
           </span>
           <button type="button" className="btn btn-sm" onClick={() => { save(); go({ name: 'settings', tab: 'summaries' }); }}>
             Choose

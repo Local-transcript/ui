@@ -19,9 +19,17 @@ export interface ObsidianConfig {
   enabled: boolean;
   vaultDir: string;
   subfolder: string;
+  notetakerAutoExport: boolean;
+  notetakerSubfolder: string;
 }
 
-export const DEFAULT_OBSIDIAN: ObsidianConfig = { enabled: false, vaultDir: '', subfolder: 'Meetings' };
+export const DEFAULT_OBSIDIAN: ObsidianConfig = {
+  enabled: false,
+  vaultDir: '',
+  subfolder: 'Meetings',
+  notetakerAutoExport: false,
+  notetakerSubfolder: 'Notetaker',
+};
 
 export const OBSIDIAN_OLD_CORE_LINE =
   'Save to Obsidian needs a newer background part of the app (version 0.4.0 or later). Update the app to use it.';
@@ -38,6 +46,8 @@ export function configFrom(value: unknown): ObsidianConfig {
     enabled: v.enabled === true,
     vaultDir: typeof v.vaultDir === 'string' ? v.vaultDir : '',
     subfolder: typeof v.subfolder === 'string' ? v.subfolder : DEFAULT_OBSIDIAN.subfolder,
+    notetakerAutoExport: v.notetakerAutoExport === true,
+    notetakerSubfolder: typeof v.notetakerSubfolder === 'string' ? v.notetakerSubfolder : DEFAULT_OBSIDIAN.notetakerSubfolder,
   };
 }
 
@@ -155,4 +165,16 @@ export function useLastObsidianWrite(): ObsidianWrite | null {
 export function resetObsidianSession(): void {
   last = null;
   sideCopied.clear();
+}
+
+export interface ObsidianWriteResult {
+  path: string | null;
+  status: 'written' | 'side-copy' | 'off' | 'unchanged';
+}
+
+/** Ask the core to write a meeting's note into the Obsidian vault right now. */
+export async function writeMeetingToObsidian(meetingId: string): Promise<ObsidianWriteResult> {
+  const res = await coreCall<ObsidianWriteResult>('obsidian.write', { meetingId });
+  obsidianWritten({ meetingId, path: res.path ?? '', status: res.status });
+  return res;
 }

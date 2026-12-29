@@ -20,16 +20,18 @@ export function ChatSettings(): React.JSX.Element {
   const known = s.phase === 'ready' && failure?.known !== false;
   const on = s.status?.switches?.look === true;
   const waiting = s.phase === 'idle' || s.phase === 'loading';
+  const connected = s.status?.agents.find((a) => a.id === s.status?.connected);
+  const agentName = connected?.name ?? 'your agent';
   return (
     <section className="card" aria-label="Look changes">
       <div className="model-title"><strong>Look changes</strong></div>
       {known && lookNotice(s.status) !== 'none' && (
         <>
           <label className="set-row">
-            <span className="grow"><b>Let Claude Code change the look</b></span>
+            <span className="grow"><b>Let {connected ? connected.name : 'your agent'} change the look</b></span>
             <input
               type="checkbox"
-              aria-label="Let Claude Code change the look"
+              aria-label={`Let ${connected ? connected.name : 'your agent'} change the look`}
               aria-describedby="look-changes-text"
               checked={on}
               aria-disabled={s.switching || undefined}
@@ -37,7 +39,7 @@ export function ChatSettings(): React.JSX.Element {
             />
           </label>
           <p id="look-changes-text" className="muted">
-            Switched on, Claude Code can change how this app looks: colours, corners, fonts and similar. You can undo each
+            Switched on, {agentName} can change how this app looks: colours, corners, fonts and similar. You can undo each
             change. {LOOK_SENT} It still cannot start recordings, read your meetings or calendar, run commands, open files
             or use the web. Switched off, your saved looks and the look you have now stay as they are.
           </p>

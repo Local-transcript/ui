@@ -15,15 +15,33 @@ import CORE_EVENTS from '../platform/core-events.json';
 
 describe('the Obsidian setting', () => {
   it('is off with the Meetings subfolder when missing (5a)', () => {
-    expect(configFrom(undefined)).toEqual({ enabled: false, vaultDir: '', subfolder: 'Meetings' });
+    expect(configFrom(undefined)).toEqual({
+      enabled: false,
+      vaultDir: '',
+      subfolder: 'Meetings',
+      notetakerAutoExport: false,
+      notetakerSubfolder: 'Notetaker',
+    });
     expect(configFrom(null)).toEqual(DEFAULT_OBSIDIAN);
     expect(configFrom('on')).toEqual(DEFAULT_OBSIDIAN);
   });
 
   it('is on only for a real true, and keeps the stored folder and subfolder', () => {
     expect(configFrom({ enabled: 'true', vaultDir: '/v' }).enabled).toBe(false);
-    expect(configFrom({ enabled: true, vaultDir: '/v', subfolder: 'Work/Meetings' })).toEqual({ enabled: true, vaultDir: '/v', subfolder: 'Work/Meetings' });
-    expect(configFrom({ enabled: true, vaultDir: 7, subfolder: null })).toEqual({ enabled: true, vaultDir: '', subfolder: 'Meetings' });
+    expect(configFrom({ enabled: true, vaultDir: '/v', subfolder: 'Work/Meetings' })).toEqual({
+      enabled: true,
+      vaultDir: '/v',
+      subfolder: 'Work/Meetings',
+      notetakerAutoExport: false,
+      notetakerSubfolder: 'Notetaker',
+    });
+    expect(configFrom({ enabled: true, vaultDir: 7, subfolder: null })).toEqual({
+      enabled: true,
+      vaultDir: '',
+      subfolder: 'Meetings',
+      notetakerAutoExport: false,
+      notetakerSubfolder: 'Notetaker',
+    });
   });
 });
 

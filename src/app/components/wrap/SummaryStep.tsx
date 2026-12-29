@@ -3,7 +3,7 @@ import { useApp } from '../../store.tsx';
 import type { Meeting } from '../../../domain/meeting';
 import { actionItemsOf, parseActionItem } from '../../../domain/action-items';
 import { eventFor, issueFor, issueStateKey, routesOf } from '../../../domain/wrapup';
-import { claudeResumeCommand, llmConfigProblem } from '../../../integrations/llm';
+import { llmConfigProblem, sessionResumeInfo } from '../../../integrations/llm';
 import { summaryMarkdown } from '../../../integrations/gitlab';
 import { validateCalendarConfig } from '../../../integrations/calendar';
 import { wrapPrefs } from '../../preferences';
@@ -70,6 +70,7 @@ export function SummaryStep({
   const busy = !!summarizing[m.id];
   const problem = llmConfigProblem(llmConfig);
   const s = m.summary;
+  const resume = s?.sessionId ? sessionResumeInfo(s.sessionId, s.sessionProvider) : null;
   const items = actionItemsOf(m);
   const pretick = wrapPrefs().pretick;
   const routes = routesOf(m, pretick);
@@ -201,9 +202,9 @@ export function SummaryStep({
               </>
             ) : null}
             </div>
-            {s.sessionId && (
+            {resume && (
               <p className="muted small">
-                Ask follow-up questions in Claude Code: <code className="select-all">{claudeResumeCommand(s.sessionId)}</code>
+                Ask follow-up questions in {resume.label}: <code className="select-all">{resume.command}</code>
               </p>
             )}
           </>
@@ -397,6 +398,7 @@ function SummaryEditor({
           createdAt: s?.createdAt ?? Date.now(),
           reviewedAt: Date.now(),
           ...(s?.sessionId ? { sessionId: s.sessionId } : {}),
+          ...(s?.sessionProvider ? { sessionProvider: s.sessionProvider } : {}),
         });
       }}
     >

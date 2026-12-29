@@ -5,9 +5,15 @@ import { agentChat, lookNotice, type ChatState } from '../agent-chat';
 import { useApp } from '../store.tsx';
 import { ConfirmButton } from './ConfirmButton.tsx';
 
-const LOOK_NOTICE = 'What Claude Code can do here: answer you, and change how this app looks: colours, corners, fonts and similar. You can undo each change. It cannot start recordings, read your meetings or calendar, run commands, open files or use the web.';
 export const LOOK_SENT = 'The current look and names of saved looks are sent along.';
-const LOOK_TEXT = { none: '', can: ` ${LOOK_NOTICE} ${LOOK_SENT}`, off: ' Look changes are switched off. You can switch them on in Settings, Chat.' };
+function lookNoticeText(name: string): string {
+  return `What ${name} can do here: answer you, and change how this app looks: colours, corners, fonts and similar. You can undo each change. It cannot start recordings, read your meetings or calendar, run commands, open files or use the web.`;
+}
+function lookText(name: string, mode: 'none' | 'can' | 'off'): string {
+  if (mode === 'can') return ` ${lookNoticeText(name)} ${LOOK_SENT}`;
+  if (mode === 'off') return ' Look changes are switched off. You can switch them on in Settings, Chat.';
+  return '';
+}
 
 /** Chat with the user's own agent. All work is in `agent-chat.ts`; this only draws it. */
 export function ChatPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
@@ -169,7 +175,7 @@ function Setup({ s }: { s: ChatState }): React.JSX.Element {
           </strong>
           {a.version && <span className="muted small"> {a.version}</span>}
           <div role="status">
-            {a.usable ? <p>{a.notice}{LOOK_TEXT[lookNotice(s.status)]}</p> : <p>{a.help ?? 'It cannot be used for chat.'}</p>}
+            {a.usable ? <p>{a.notice}{lookText(a.name, lookNotice(s.status))}</p> : <p>{a.help ?? 'It cannot be used for chat.'}</p>}
           </div>
           <div className="btn-row">
             {a.usable ? (
@@ -355,7 +361,7 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
           {/* In the part that scrolls, or it would push "Send" out of a low window; first, so that it is seen in a new chat. */}
           {askLook && (messages.length === 0 || reading) && (
             <div ref={permission} tabIndex={-1} className="warn look-permission" role="group" aria-label="Allow look changes">
-              <p>{LOOK_NOTICE} {LOOK_SENT}</p>
+              <p>{lookNoticeText(agent.name)} {LOOK_SENT}</p>
               <div className="btn-row">
                 <button
                   type="button"
@@ -385,7 +391,7 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
           {messages.length === 0 && (!s.chatId || s.chat) && agent.usable && (
             <>
               <h3>Write to {agent.name}</h3>
-              <p>{agent.notice}{askLook ? '' : LOOK_TEXT[lookNotice(s.status)]}</p>
+              <p>{agent.notice}{askLook ? '' : lookText(agent.name, lookNotice(s.status))}</p>
             </>
           )}
           {messages.map((m) => (
@@ -459,7 +465,7 @@ function Conversation({ s, agent, askLook }: { s: ChatState; agent: AgentInfo; a
         {agent.usable && (
           <div className="chat-send">
             <span id="chat-hint" className="muted small">
-              {/* Without "(via Claude Code)": the name is in the title. */}
+              {/* Without "(via <agent>)": the name is in the title. */}
               {agent.destination ? `Goes to ${agent.destination.replace(/ \(.*\)$/, '')}. ` : ''}Shift+Enter: new line
             </span>
             <button type="button" className="btn btn-primary" disabled={!s.draft.trim() || s.running !== null || s.sending || s.disconnecting} onClick={send}>

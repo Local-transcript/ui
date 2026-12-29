@@ -5,11 +5,16 @@
 
 import { db } from '../storage/database';
 import { withEdits } from './edits';
-import { DEFAULT_EXTRACT, DEFAULT_LLM_CONFIG, type LlmConfig, type LlmPreset } from './llm';
+import {
+  DEFAULT_EXTRACT,
+  DEFAULT_LLM_CONFIG,
+  LLM_PROVIDERS,
+  isLlmPreset,
+  isLocalAgentPreset,
+  type LlmConfig,
+} from './llm';
 
 const LLM_CONFIG_KEY = 'llm-config';
-
-const PRESETS: LlmPreset[] = ['openai', 'ollama', 'openwebui', 'opencode', 'claude', 'custom'];
 
 /** Read the stored config, falling back to defaults field by field. */
 export async function getLlmConfig(): Promise<LlmConfig> {
@@ -18,18 +23,19 @@ export async function getLlmConfig(): Promise<LlmConfig> {
 
 function configFrom(stored: Partial<LlmConfig> | undefined): LlmConfig {
   if (!stored) return { ...DEFAULT_LLM_CONFIG, extract: DEFAULT_EXTRACT };
-  const preset = PRESETS.includes(stored.preset as LlmPreset)
-    ? (stored.preset as LlmPreset)
-    : DEFAULT_LLM_CONFIG.preset;
+  const preset = isLlmPreset(stored.preset) ? stored.preset : DEFAULT_LLM_CONFIG.preset;
+  const spec = LLM_PROVIDERS[preset];
   return {
     // Keep every option (off, what to extract, language, instructions, …).
     ...stored,
     extract: { ...DEFAULT_EXTRACT, ...stored.extract },
     preset,
-    baseUrl: stored.baseUrl?.trim() || DEFAULT_LLM_CONFIG.baseUrl,
+    baseUrl: isLocalAgentPreset(preset)
+      ? ''
+      : stored.baseUrl?.trim() || (spec.kind === 'http' ? spec.defaultBaseUrl : ''),
     completionsPath: stored.completionsPath?.trim() || DEFAULT_LLM_CONFIG.completionsPath,
     apiKey: stored.apiKey ?? '',
-    model: stored.model?.trim() || DEFAULT_LLM_CONFIG.model,
+    model: stored.model?.trim() || spec.defaultModel,
   };
 }
 

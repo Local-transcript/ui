@@ -46,14 +46,19 @@ import {
   setShortcut,
   type ShortcutId,
 } from '../../shortcuts';
+import { NOTETAKER_CLI_TOGGLE } from '../../../domain/notetaker';
 import { Keys, useShortcuts } from '../../App.tsx';
 import { CALENDAR_PROVIDER_LABELS, validateCalendarConfig } from '../../../integrations/calendar';
 import {
   DEFAULT_EXTRACT,
-  LLM_PRESETS,
   LLM_PRESET_LABELS,
+  LLM_PROVIDERS,
+  LOCAL_AGENT_PRESETS,
+  REMOTE_HTTP_PRESETS,
   createLlmClient,
+  isLocalAgentPreset,
   summaryDestination,
+  switchPreset,
   type LlmConfig,
   type LlmPreset,
   type SummaryExtract,
@@ -788,6 +793,9 @@ export function AppCards(): React.JSX.Element {
           </p>
         )}
         <p className="muted small mb-0">Click a key to change it. Esc cancels.</p>
+        <p className="muted small mb-0 mt-2">
+          System-wide Mind Flow shortcut (Hyprland, GNOME, Windows): bind <code>{NOTETAKER_CLI_TOGGLE}</code>.
+        </p>
       </section>
       <p className="muted small about">
         local-transcriber {version} · Tauri 2 · whisper.cpp · sherpa-onnx · MIT licence ·{' '}
@@ -801,28 +809,25 @@ export function AppCards(): React.JSX.Element {
 
 // ---- Summaries -------------------------------------------------------------
 
-type SummaryMode = 'local' | 'claude' | 'opencode' | 'remote' | 'off';
+type SummaryMode = 'local' | 'agent' | 'remote' | 'off';
 
 function modeOf(c: LlmConfig): SummaryMode {
   if (c.enabled === false) return 'off';
   if (c.preset === 'ollama') return 'local';
-  if (c.preset === 'claude' || c.preset === 'anthropic') return 'claude';
-  if (c.preset === 'opencode') return 'opencode';
+  if (isLocalAgentPreset(c.preset)) return 'agent';
   return 'remote';
 }
 
 const MODES: Array<[SummaryMode, string, string]> = [
   ['local', 'On this computer', 'Ollama. Nothing leaves the machine.'],
-  ['claude', 'Claude', 'Claude Code with your login, or an API key.'],
-  ['opencode', 'OpenCode', 'Any provider OpenCode is set up for.'],
-  ['remote', 'Other server', 'An OpenAI-compatible API or Open WebUI.'],
+  ['agent', 'Local agent CLI', 'Claude Code, Antigravity, Codex, or OpenCode with your own login.'],
+  ['remote', 'API / server', 'OpenAI, Claude API key, Open WebUI, or custom server.'],
   ['off', 'Off', 'No summaries; the wrap-up skips the step.'],
 ];
 
 const PRESET_FOR: Record<Exclude<SummaryMode, 'off'>, LlmPreset> = {
   local: 'ollama',
-  claude: 'claude',
-  opencode: 'opencode',
+  agent: 'claude',
   remote: 'openai',
 };
 
@@ -851,15 +856,8 @@ export function SummaryModePicker({
               checked={mode === m}
               onChange={() => {
                 if (m === 'off') return setDraft({ ...draft, enabled: false });
-                const preset = mode === m ? draft.preset : PRESET_FOR[m];
-                const d = LLM_PRESETS[preset];
-                setDraft({
-                  ...draft,
-                  enabled: true,
-                  preset,
-                  baseUrl: preset === draft.preset ? draft.baseUrl : d.baseUrl || draft.baseUrl,
-                  model: preset === draft.preset ? draft.model : d.model || draft.model,
-                });
+                const target = mode === m ? draft.preset : PRESET_FOR[m];
+                setDraft(switchPreset(draft, target, { enable: true }));
               }}
             />
             <b>{label}</b>
@@ -867,37 +865,30 @@ export function SummaryModePicker({
           </label>
         ))}
       </div>
-      {mode === 'claude' && (
-        <div className="seg-control mt-3" role="radiogroup" aria-label="Claude via">
-          {(
-            [
-              ['claude', 'Claude Code CLI'],
-              ['anthropic', 'API key'],
-            ] as Array<[LlmPreset, string]>
-          ).map(([p, l]) => (
+      {mode === 'agent' && (
+        <div className="seg-control mt-3" role="radiogroup" aria-label="Local agent CLI">
+          {LOCAL_AGENT_PRESETS.map((p) => (
             <label key={p} className={draft.preset === p ? 'on' : undefined}>
               <input
                 type="radio"
-                name="claude-via"
+                name="agent-cli"
                 checked={draft.preset === p}
-                onChange={() => setDraft({ ...draft, preset: p, baseUrl: LLM_PRESETS[p].baseUrl, model: LLM_PRESETS[p].model })}
+                onChange={() => setDraft(switchPreset(draft, p, { enable: true }))}
               />
-              {l}
+              {LLM_PROVIDERS[p].shortName}
             </label>
           ))}
         </div>
       )}
       {mode === 'remote' && (
         <div className="seg-control mt-3" role="radiogroup" aria-label="Server type">
-          {(['openai', 'openwebui', 'custom'] as LlmPreset[]).map((p) => (
+          {REMOTE_HTTP_PRESETS.map((p) => (
             <label key={p} className={draft.preset === p ? 'on' : undefined}>
               <input
                 type="radio"
                 name="remote-type"
                 checked={draft.preset === p}
-                onChange={() =>
-                  setDraft({ ...draft, preset: p, baseUrl: LLM_PRESETS[p].baseUrl || draft.baseUrl, model: LLM_PRESETS[p].model || draft.model })
-                }
+                onChange={() => setDraft(switchPreset(draft, p, { enable: true }))}
               />
               {LLM_PRESET_LABELS[p]}
             </label>

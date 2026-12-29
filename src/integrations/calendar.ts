@@ -8,17 +8,19 @@
  * - EWS (on-prem Exchange): POST a CreateItem SOAP envelope (basic/NTLM).
  */
 
+import { coreCall } from '../platform/core';
 import { invokeDesktop } from '../platform/desktop';
 import { decodeXmlText, parseIcs, type IcsRange } from './ics';
 import type { ActionItem } from '../domain/action-items';
 import type { Meeting } from '../domain/meeting';
 
-export type CalendarProvider = 'caldav' | 'graph' | 'ews';
+export type CalendarProvider = 'caldav' | 'graph' | 'ews' | 'google';
 
 export const CALENDAR_PROVIDER_LABELS: Record<CalendarProvider, string> = {
   caldav: 'CalDAV (Zimbra, Nextcloud, Kerio…)',
   graph: 'Exchange Online (Microsoft Graph)',
   ews: 'On-prem Exchange (EWS)',
+  google: 'Google Calendar',
 };
 
 /** Short labels for pickers. */
@@ -26,6 +28,7 @@ export const CALENDAR_PROVIDERS: Array<{ id: CalendarProvider; label: string }> 
   { id: 'caldav', label: 'CalDAV' },
   { id: 'graph', label: 'Graph' },
   { id: 'ews', label: 'EWS' },
+  { id: 'google', label: 'Google' },
 ];
 
 export interface CalendarConfig {
@@ -45,6 +48,8 @@ export interface CalendarConfig {
   calendarUrl: string;
   /** EWS only: use NTLM instead of basic auth. */
   useNtlm: boolean;
+  /** Google Calendar only: calendar ID (blank = "primary"). */
+  calendarId?: string;
 }
 
 export const DEFAULT_GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
@@ -121,6 +126,7 @@ export function effectiveServerUrl(config: CalendarConfig): string {
 
 /** Which fields Settings must require per provider. */
 export function validateCalendarConfig(config: CalendarConfig): string | null {
+  if (config.provider === 'google') return null;
   if (config.port.trim() && !/^\d{1,5}$/.test(config.port.trim())) {
     return 'Port must be a number (1–65535).';
   }
@@ -144,6 +150,12 @@ export function validateCalendarConfig(config: CalendarConfig): string | null {
     }
   }
   return null;
+}
+
+export const calendarConfigProblem = validateCalendarConfig;
+
+export function isCalendarConfigured(config: CalendarConfig): boolean {
+  return validateCalendarConfig(config) === null;
 }
 
 /** `2026-09-28T09:00` from a Date (local time, no timezone suffix). */
@@ -436,7 +448,32 @@ export function sogoCalendarUrl(host: string, username: string, calendar = 'pers
 export async function testCalendarConnection(config: CalendarConfig): Promise<string> {
   const err = validateCalendarConfig(config);
   if (err) throw new Error(err);
+  if (config.provider === 'google') {
+    const calendarId = config.calendarId?.trim() || 'primary';
+    const res = await coreCall<{ ok?: boolean; summary?: string }>('calendar.test', {
+      request: { provider: 'google', calendarId },
+      config: { provider: 'google', calendarId },
+    });
+    return res?.summary ? `Connected to Google Calendar (${res.summary}).` : 'Connected to Google Calendar.';
+  }
   return invokeDesktop<string>('native_calendar_test', { request: buildTestTransport(config) });
+}
+
+/** Create a calendar event through the core RPC (supports Google Calendar and configured servers). */
+export async function createCalendarEvent(
+  meetingId: string,
+  draft: CalendarEventDraft,
+  config?: CalendarConfig,
+  item?: string,
+): Promise<CalendarCreateResult> {
+  await coreCall('calendar.createEvent', {
+    meetingId,
+    draft,
+    ...(item ? { item } : {}),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    ...(config ? { config } : {}),
+  });
+  return { provider: config?.provider ?? 'google' };
 }
 
 /* ------------------------------- fetching ------------------------------- */
@@ -542,8 +579,63 @@ export function parseEwsFindItem(xml: string): ServerEvent[] {
   return out;
 }
 
+function parseGoogleDateTime(raw: string): string {
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? raw.slice(0, 16) : toLocalIso(d);
+}
+
+/** Google Calendar v3 `{"items":[...]}` → events. */
+export function parseGoogleEvents(payload: string): ServerEvent[] {
+  let json: {
+    items?: Array<{
+      id?: string;
+      status?: string;
+      summary?: string;
+      description?: string;
+      location?: string;
+      hangoutLink?: string;
+      start?: { dateTime?: string; date?: string };
+      end?: { dateTime?: string; date?: string };
+    }>;
+  };
+  try {
+    json = JSON.parse(payload);
+  } catch {
+    return [];
+  }
+  const out: ServerEvent[] = [];
+  for (const [i, e] of (json.items ?? []).entries()) {
+    if (e.status === 'cancelled') continue;
+    let startIso = '';
+    let endIso = '';
+    let allDay = false;
+    if (e.start?.dateTime) {
+      startIso = parseGoogleDateTime(e.start.dateTime);
+      endIso = e.end?.dateTime ? parseGoogleDateTime(e.end.dateTime) : startIso;
+    } else if (e.start?.date) {
+      startIso = `${e.start.date}T09:00`;
+      endIso = `${e.end?.date ?? e.start.date}T09:00`;
+      allDay = true;
+    } else {
+      continue;
+    }
+    out.push({
+      id: `google:${e.id ?? i}`,
+      title: e.summary || '(no title)',
+      startIso,
+      endIso,
+      location: e.location || e.hangoutLink || '',
+      ...(allDay ? { allDay: true } : {}),
+      ...(e.description ? { description: e.description } : {}),
+      provider: 'google',
+    });
+  }
+  return out;
+}
+
 /** Dispatch raw server output to the right parser. */
 export function parseFetchResponse(provider: CalendarProvider, payload: string, range?: IcsRange): ServerEvent[] {
+  if (provider === 'google') return parseGoogleEvents(payload);
   if (provider === 'graph') return parseGraphEvents(payload);
   if (provider === 'ews') return parseEwsFindItem(payload);
   return parseCaldavReport(payload, range);
@@ -618,6 +710,14 @@ export async function fetchServerEvents(
 ): Promise<ServerEvent[]> {
   const err = validateCalendarConfig(config);
   if (err) throw new Error(err);
+  if (config.provider === 'google') {
+    const res = await coreCall<{ provider: CalendarProvider; raw: string }>('calendar.list', {
+      start: start.getTime(),
+      end: end.getTime(),
+      config: { provider: 'google', calendarId: config.calendarId?.trim() || 'primary' },
+    });
+    return parseFetchResponse('google', res.raw, { start, end });
+  }
   const raw = await invokeDesktop<string>('native_calendar_fetch', {
     request: buildFetchTransport(config, start, end),
   });

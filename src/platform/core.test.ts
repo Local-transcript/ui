@@ -91,7 +91,19 @@ describe('core mode', () => {
 
 describe('the subscription to core events', () => {
   it('has every event the page acts on (App.tsx)', () => {
-    expect([...CORE_EVENTS].sort()).toEqual([AGENT_ACTION_EVENT, AGENT_STATE_EVENT, 'look.changed', 'recording.state', 'meeting.notes', 'obsidian.written'].sort());
+    expect([...CORE_EVENTS].sort()).toEqual(
+      [
+        AGENT_ACTION_EVENT,
+        AGENT_STATE_EVENT,
+        'google.changed',
+        'look.changed',
+        'recording.state',
+        'meeting.notes',
+        'notetaker.changed',
+        'notetaker.state',
+        'obsidian.written',
+      ].sort(),
+    );
   });
 
   let starts: number;

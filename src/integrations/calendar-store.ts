@@ -14,19 +14,30 @@ export interface CalendarStoreShape {
   configs: Record<CalendarProvider, CalendarConfig>;
 }
 
+const PROVIDERS: readonly CalendarProvider[] = ['caldav', 'graph', 'ews', 'google'];
+
 function configFor(provider: CalendarProvider): CalendarConfig {
-  return { ...DEFAULT_CALENDAR_CONFIG, provider };
+  return {
+    ...DEFAULT_CALENDAR_CONFIG,
+    provider,
+    ...(provider === 'google' ? { calendarId: 'primary' } : {}),
+  };
 }
 
 export function defaultCalendarStore(): CalendarStoreShape {
   return {
     activeProvider: 'caldav',
-    configs: { caldav: configFor('caldav'), graph: configFor('graph'), ews: configFor('ews') },
+    configs: {
+      caldav: configFor('caldav'),
+      graph: configFor('graph'),
+      ews: configFor('ews'),
+      google: configFor('google'),
+    },
   };
 }
 
 function isProvider(p: unknown): p is CalendarProvider {
-  return p === 'caldav' || p === 'graph' || p === 'ews';
+  return p === 'caldav' || p === 'graph' || p === 'ews' || p === 'google';
 }
 
 /** Load the store, migrating the legacy single-config shape. */
@@ -49,7 +60,7 @@ function storeFrom(stored: unknown): CalendarStoreShape {
     const parsed = raw as Partial<CalendarStoreShape> & Partial<CalendarConfig>;
     if (parsed.configs && typeof parsed.configs === 'object') {
       const base = defaultCalendarStore();
-      for (const p of ['caldav', 'graph', 'ews'] as const) {
+      for (const p of PROVIDERS) {
         const c = (parsed.configs as Record<string, unknown>)[p];
         if (c && typeof c === 'object') base.configs[p] = { ...configFor(p), ...(c as Partial<CalendarConfig>), provider: p };
       }
@@ -92,7 +103,7 @@ export function calendarWithEdits(shown: CalendarConfig, typed: CalendarConfig, 
   // Each provider has a config of its own: what was typed for one is never mixed into another.
   if (typed.provider !== saved.provider) return JSON.stringify(typed) === JSON.stringify(shown) ? saved : typed;
   return withEdits(shown, typed, saved, {
-    kind: 'provider', address: 'serverUrl', login: ['username', 'password', 'token'], with: ['protocol', 'port', 'calendarUrl', 'useNtlm'],
+    kind: 'provider', address: 'serverUrl', login: ['username', 'password', 'token'], with: ['protocol', 'port', 'calendarUrl', 'useNtlm', 'calendarId'],
   });
 }
 

@@ -379,3 +379,117 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+// ---- Obsidian detection ----------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsidianVault {
+    pub path: String,
+    pub name: String,
+    pub open: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsidianInstall {
+    pub installed: bool,
+    /// Where the app (or its settings) was found; empty when not installed.
+    pub found_at: String,
+    /// Vaults Obsidian knows about whose folder still exists.
+    pub vaults: Vec<ObsidianVault>,
+}
+
+/// Vaults listed in Obsidian's `obsidian.json` (`{"vaults": {id: {path, open?}}}`).
+fn parse_obsidian_vaults(text: &str, exists: &dyn Fn(&Path) -> bool) -> Vec<ObsidianVault> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
+    let Some(map) = v.get("vaults").and_then(|m| m.as_object()) else { return Vec::new() };
+    let mut out: Vec<ObsidianVault> = map
+        .values()
+        .filter_map(|e| {
+            let path = e.get("path")?.as_str()?.to_string();
+            if !exists(Path::new(&path)) {
+                return None;
+            }
+            let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.clone());
+            Some(ObsidianVault { path, name, open: e.get("open").and_then(|o| o.as_bool()).unwrap_or(false) })
+        })
+        .collect();
+    out.sort_by(|a, b| b.open.cmp(&a.open).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    out
+}
+
+fn obsidian_config_files() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(h) = crate::models::home_dir() {
+        v.push(h.join(".config/obsidian/obsidian.json"));
+        v.push(h.join(".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json"));
+        v.push(h.join("snap/obsidian/current/.config/obsidian/obsidian.json"));
+        v.push(h.join("Library/Application Support/obsidian/obsidian.json"));
+    }
+    if let Some(a) = std::env::var_os("APPDATA") {
+        v.push(PathBuf::from(a).join("obsidian/obsidian.json"));
+    }
+    v
+}
+
+fn obsidian_app_paths() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = ["/usr/bin/obsidian", "/usr/local/bin/obsidian", "/opt/Obsidian/obsidian", "/opt/obsidian/obsidian", "/snap/bin/obsidian", "/Applications/Obsidian.app", "/var/lib/flatpak/app/md.obsidian.Obsidian"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    if let Some(h) = crate::models::home_dir() {
+        v.push(h.join(".local/share/flatpak/app/md.obsidian.Obsidian"));
+        v.push(h.join("Applications/Obsidian.app"));
+    }
+    if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+        v.push(PathBuf::from(l).join("Programs/Obsidian/Obsidian.exe"));
+    }
+    if let Some(p) = std::env::var_os("PATH") {
+        for d in std::env::split_paths(&p) {
+            v.push(d.join("obsidian"));
+        }
+    }
+    v
+}
+
+/// Is Obsidian installed, and which vaults does it know? Reads only Obsidian's
+/// own settings file and checks well-known install places; nothing is written.
+#[tauri::command]
+pub async fn native_obsidian_detect() -> Result<ObsidianInstall, String> {
+    crate::recordings::off_main(|| {
+        let mut out = ObsidianInstall::default();
+        if let Some(p) = obsidian_app_paths().into_iter().find(|p| p.exists()) {
+            out.installed = true;
+            out.found_at = p.to_string_lossy().to_string();
+        }
+        for f in obsidian_config_files() {
+            if let Ok(text) = std::fs::read_to_string(&f) {
+                if !out.installed {
+                    out.installed = true;
+                    out.found_at = f.to_string_lossy().to_string();
+                }
+                for v in parse_obsidian_vaults(&text, &|p| p.is_dir()) {
+                    if !out.vaults.contains(&v) {
+                        out.vaults.push(v);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[cfg(test)]
+mod obsidian_detect_tests {
+    use super::*;
+
+    #[test]
+    fn lists_existing_vaults_open_first() {
+        let json = r#"{"vaults":{"a":{"path":"/v/Zed"},"b":{"path":"/v/Alpha","open":true},"c":{"path":"/gone"}}}"#;
+        let vaults = parse_obsidian_vaults(json, &|p| p != Path::new("/gone"));
+        assert_eq!(vaults.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["Alpha", "Zed"]);
+        assert!(parse_obsidian_vaults("not json", &|_| true).is_empty());
+    }
+}

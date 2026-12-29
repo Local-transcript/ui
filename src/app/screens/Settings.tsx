@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useApp, type SettingsTab } from '../store.tsx';
 import { groupByTier, type CatalogModel } from '../../asr/model-tiers';
 import {
@@ -11,14 +11,17 @@ import { GITLAB_TARGET_LABELS, createGitlabClient, parseProjectUrl } from '../..
 import type { GitlabTarget } from '../../integrations/gitlab';
 import { gitlabWithEdits } from '../../integrations/gitlab-store';
 import {
-  LLM_PRESETS,
+  ALL_LLM_PRESETS,
   LLM_PRESET_LABELS,
+  LLM_PROVIDERS,
   createLlmClient,
-  getClaudeStatus,
-  getOpencodeStatus,
+  getAgentStatus,
   isLocalAgentPreset,
+  switchPreset,
+  type AgentPreset,
+  type AgentStatus,
+  type LlmPreset,
 } from '../../integrations/llm';
-import type { LlmPreset } from '../../integrations/llm';
 import { llmWithEdits } from '../../integrations/llm-store';
 import {
   CALENDAR_PROVIDER_LABELS,
@@ -59,6 +62,11 @@ import { LiveTranscriptionSettings, AutoTranscribeSettings } from '../components
 import { RemoteTranscriptionSettings } from '../components/RemoteTranscription.tsx';
 import { useSaved } from '../preferences';
 import { ObsidianCard } from '../components/settings/ObsidianCard.tsx';
+import { IntegrationsList } from '../components/settings/IntegrationsList.tsx';
+import { GoogleCard } from '../components/settings/GoogleCard.tsx';
+import { obsidianConfig } from '../obsidian';
+import { useGoogleStatus } from '../../integrations/google';
+import { isCoreApp } from '../../platform/core';
 import { nativeRecordingEnabled, setNativeRecordingEnabled } from '../../audio/native-recorder';
 import {
   UPDATES_ENABLED,
@@ -81,12 +89,18 @@ import {
 /** Tiers expanded by default; the rest stay collapsed to keep this scannable. */
 const OPEN_TIERS = new Set(['S', 'A']);
 
+type AgentProbeState =
+  | { state: 'loading' }
+  | { state: 'ready'; status: AgentStatus }
+  | { state: 'error'; message: string }
+  | null;
+
 const SECTIONS: Array<[SettingsTab, string, string]> = [
   ['models', 'Engine & models', 'Speech model, language, GPU'],
   ['recording', 'Recording & devices', 'Sources, microphone, while recording'],
-  ['after', 'After recording', 'Wrap-up steps, export defaults, Obsidian'],
+  ['after', 'After recording', 'Wrap-up steps, export defaults'],
   ['summaries', 'Summaries', 'Where summaries are made'],
-  ['integrations', 'GitLab & calendar', 'Issues, wiki, events'],
+  ['integrations', 'Integrations', 'Obsidian, Google, GitLab, calendar'],
   ['storage', 'Storage & privacy', 'Disk, keeping audio, network'],
   ['appearance', 'Appearance', 'Colours, depth, motion'],
   ['chat', 'Chat', 'What your agent may change'],
@@ -142,60 +156,10 @@ export function Settings(): React.JSX.Element {
   const [llmDraft, setLlmDraft] = useDraft(llmConfig, llmWithEdits);
   const [llmBusy, setLlmBusy] = useState(false);
   const [llmMessage, setLlmMessage] = useState<string | null>(null);
-  // Model list of a local agent CLI preset (OpenCode / Claude Code).
-  const [agentModels, setAgentModels] = useState<string[] | null>(null);
-  const [agentModelsError, setAgentModelsError] = useState<string | null>(null);
-
-  const secure = isSecureMediaContext();
-
-  useEffect(() => {
-    if (!secure) return;
-    void queryMicrophonePermission()
-      .then(setMicPermission)
-      .catch(() => setMicPermission('unknown'));
-  }, [secure]);
-
-  useEffect(() => {
-    const preset = llmDraft.preset;
-    if (!isLocalAgentPreset(preset)) {
-      setAgentModels(null);
-      setAgentModelsError(null);
-      return;
-    }
-    const name = preset === 'claude' ? 'Claude Code' : 'OpenCode';
-    if (!isDesktopApp()) {
-      setAgentModels([]);
-      setAgentModelsError(`The ${name} provider needs the desktop app.`);
-      return;
-    }
-    setAgentModels(null);
-    setAgentModelsError(null);
-    const status = preset === 'claude' ? getClaudeStatus() : getOpencodeStatus();
-    status
-      .then((s) => {
-        if (!s.available) {
-          setAgentModels([]);
-          setAgentModelsError(
-            preset === 'claude'
-              ? 'Claude Code CLI not found. Install it from claude.com/claude-code and run `claude` once to log in.'
-              : 'OpenCode CLI not found. Install it from opencode.ai.',
-          );
-          return;
-        }
-        setAgentModels(s.models);
-        if (s.models.length === 0) {
-          setAgentModelsError('No OpenCode models reported. Check `opencode models`.');
-        }
-        const first = s.models[0];
-        if (first) {
-          setLlmDraft((d) => (d.preset === preset && !d.model.trim() ? { ...d, model: first } : d));
-        }
-      })
-      .catch((e: unknown) => {
-        setAgentModels([]);
-        setAgentModelsError(e instanceof Error ? e.message : String(e));
-      });
-  }, [llmDraft.preset]);
+  const [agentProbe, setAgentProbe] = useState<AgentProbeState>(null);
+  const probeSeq = useRef(0);
+  const googleStatus = useGoogleStatus();
+  const integration = route.name === 'settings' ? route.integration : undefined;
 
   // The only setting for chat is about looks: no section with a core that has none.
   const hasLooks = useSyncExternalStore(watchLook, activeLook) !== null;
@@ -206,6 +170,60 @@ export function Settings(): React.JSX.Element {
     if (route.name === 'settings' && route.tab) setTab(route.tab);
   }, [route]);
   const tab = picked === 'chat' && !hasLooks ? 'models' : picked;
+
+  const secure = isSecureMediaContext();
+
+  useEffect(() => {
+    if (!secure) return;
+    void queryMicrophonePermission()
+      .then(setMicPermission)
+      .catch(() => setMicPermission('unknown'));
+  }, [secure]);
+
+  const probeAgent = useCallback((preset: AgentPreset) => {
+    const seq = ++probeSeq.current;
+    const spec = LLM_PROVIDERS[preset];
+    if (!isDesktopApp()) {
+      setAgentProbe({ state: 'error', message: `The ${spec.shortName} provider needs the desktop app.` });
+      return;
+    }
+    setAgentProbe({ state: 'loading' });
+    getAgentStatus(preset)
+      .then((status) => {
+        if (probeSeq.current !== seq) return;
+        if (!status.available) {
+          setAgentProbe({ state: 'error', message: status.error || spec.notFoundError });
+          return;
+        }
+        setAgentProbe({ state: 'ready', status });
+        const first = status.models[0];
+        if (first) {
+          setLlmDraft((d) => (d.preset === preset && !d.model.trim() ? { ...d, model: first } : d));
+        }
+      })
+      .catch((e: unknown) => {
+        if (probeSeq.current !== seq) return;
+        setAgentProbe({ state: 'error', message: e instanceof Error ? e.message : String(e) });
+      });
+  }, [setLlmDraft]);
+
+  useEffect(() => {
+    const preset = llmDraft.preset;
+    if (tab !== 'summaries' || llmDraft.enabled === false || !isLocalAgentPreset(preset)) {
+      probeSeq.current += 1;
+      setAgentProbe(null);
+      return;
+    }
+    if (LLM_PROVIDERS[preset].probesNetwork) {
+      probeSeq.current += 1;
+      setAgentProbe(null);
+      return;
+    }
+    probeAgent(preset);
+    return () => {
+      probeSeq.current += 1;
+    };
+  }, [tab, llmDraft.enabled, llmDraft.preset, probeAgent]);
 
   // Where the tabs are a row that scrolls (narrow window, chat open), the chosen
   // one is brought into sight. Only sideways, and only when it is not all there.
@@ -350,7 +368,32 @@ export function Settings(): React.JSX.Element {
         <>
           <AfterRecordingCards />
           {isDesktopApp() && <AutoTranscribeSettings />}
-          <ObsidianCard />
+          {isCoreApp() && (() => {
+            const obs = obsidianConfig();
+            return (
+              <section className="card" aria-label="Obsidian status">
+                <div className="set-row">
+                  <span className="grow">
+                    <b>Save to Obsidian</b>{' '}
+                    <small className="muted">
+                      {obs.enabled && obs.vaultDir
+                        ? `[x] On · ${obs.vaultDir}`
+                        : obs.vaultDir
+                          ? `[ ] Off · ${obs.vaultDir}`
+                          : '[ ] Not configured'}
+                    </small>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => go({ name: 'settings', tab: 'integrations', integration: 'obsidian' })}
+                  >
+                    Manage in Integrations
+                  </button>
+                </div>
+              </section>
+            );
+          })()}
         </>
       )}
 
@@ -570,7 +613,15 @@ export function Settings(): React.JSX.Element {
       </>
       )}
 
-      {tab === 'integrations' && (
+      {tab === 'integrations' && !integration && <IntegrationsList />}
+      {tab === 'integrations' && integration && (
+        <button type="button" className="btn btn-sm integration-back" onClick={() => go({ name: 'settings', tab: 'integrations' })}>
+          ← All integrations
+        </button>
+      )}
+      {tab === 'integrations' && integration === 'obsidian' && <ObsidianCard />}
+      {tab === 'integrations' && integration === 'google' && <GoogleCard />}
+      {tab === 'integrations' && integration === 'gitlab' && (
       <>
       <section className="card" aria-label="GitLab team sharing">
         <div className="model-title">
@@ -710,16 +761,18 @@ export function Settings(): React.JSX.Element {
       </>
       )}
 
-      {tab === 'integrations' && (
+      {tab === 'integrations' && integration === 'calendar' && (
       <>
       <section className="card" aria-label="Company calendar">
         <div className="model-title">
           <strong>Company calendar</strong>
         </div>
         <div className="muted">
-          Create calendar events from a meeting summary on your company server.
+          Create calendar events from a meeting summary on your company server or Google Calendar.
           Credentials stay on this device; transport runs through the desktop shell.
         </div>
+        {calDraft.provider !== 'google' && (
+        <>
         <div className="btn-row">
           <button
             className="btn"
@@ -821,6 +874,8 @@ export function Settings(): React.JSX.Element {
             ))}
           </ul>
         )}
+        </>
+        )}
         <label className="field-label" htmlFor="cal-provider">Server type</label>
         <select
           id="cal-provider"
@@ -832,6 +887,26 @@ export function Settings(): React.JSX.Element {
             <option key={p} value={p}>{CALENDAR_PROVIDER_LABELS[p]}</option>
           ))}
         </select>
+        {calDraft.provider === 'google' ? (
+          <>
+            <p className="muted small mt-2 mb-0" role="status">
+              {googleStatus.connected && googleStatus.scopes.includes('calendar')
+                ? `[x] Using Google account ${googleStatus.email ?? '(connected)'}.`
+                : '[ ] Google Calendar scope is not connected yet — connect your Google account in the Google card above.'}
+            </p>
+            <label className="field-label" htmlFor="cal-google-id">
+              Calendar ID (optional)
+            </label>
+            <input
+              id="cal-google-id"
+              className="input"
+              value={calDraft.calendarId ?? ''}
+              onChange={(e) => setCalDraft({ ...calDraft, calendarId: e.target.value })}
+              placeholder="primary"
+            />
+          </>
+        ) : (
+        <>
         <label className="field-label" htmlFor="cal-server">
           {calDraft.provider === 'ews'
             ? 'Exchange host + path'
@@ -968,6 +1043,8 @@ export function Settings(): React.JSX.Element {
             Use NTLM authentication
           </label>
         )}
+        </>
+        )}
         {calMessage && <p className="muted small mb-0">{calMessage}</p>}
         <div className="btn-row">
           <button
@@ -1013,7 +1090,10 @@ export function Settings(): React.JSX.Element {
       </>
       )}
 
-      {tab === 'summaries' && (
+      {tab === 'summaries' && (() => {
+      const agentSpec = isLocalAgentPreset(llmDraft.preset) ? LLM_PROVIDERS[llmDraft.preset] : null;
+      const readyModels = agentProbe?.state === 'ready' ? agentProbe.status.models : null;
+      return (
       <>
       <SummaryModePicker draft={llmDraft} setDraft={setLlmDraft} />
       {llmDraft.enabled !== false && (
@@ -1023,9 +1103,8 @@ export function Settings(): React.JSX.Element {
         </div>
         <div className="muted">
           Optional summarization of transcripts. Local Ollama stays on this device;
-          API keys and Open WebUI send transcript text to that service.
-          OpenCode and Claude Code run headless on this machine with your own login;
-          Claude Code sends the transcript to Anthropic.
+          API keys, Open WebUI, and local agent CLIs send transcript text to their
+          configured service.
         </div>
         <label className="field-label" htmlFor="llm-preset">Provider</label>
         <select
@@ -1033,22 +1112,13 @@ export function Settings(): React.JSX.Element {
           className="input"
           aria-label="LLM provider"
           value={llmDraft.preset}
-          onChange={(e) => {
-            const preset = e.target.value as LlmPreset;
-            const defaults = LLM_PRESETS[preset];
-            setLlmDraft({
-              ...llmDraft,
-              preset,
-              baseUrl: defaults.baseUrl || llmDraft.baseUrl,
-              model: defaults.model || llmDraft.model,
-            });
-          }}
+          onChange={(e) => setLlmDraft(switchPreset(llmDraft, e.target.value as LlmPreset))}
         >
-          {(Object.keys(LLM_PRESET_LABELS) as LlmPreset[]).map((p) => (
+          {ALL_LLM_PRESETS.map((p) => (
             <option key={p} value={p}>{LLM_PRESET_LABELS[p]}</option>
           ))}
         </select>
-        {!isLocalAgentPreset(llmDraft.preset) && (
+        {!agentSpec && (
           <>
             <label className="field-label" htmlFor="llm-base">Base URL</label>
             <input
@@ -1079,32 +1149,30 @@ export function Settings(): React.JSX.Element {
             />
           </>
         )}
-        {llmDraft.preset === 'opencode' && (
+        {agentSpec && (
           <div className="muted mt-2">
-            Uses the OpenCode CLI on this machine — no URL or key needed.
-            Pick a model below.
-          </div>
-        )}
-        {llmDraft.preset === 'claude' && (
-          <div className="muted mt-2">
-            Uses the Claude Code CLI on this machine with your Claude login — no URL or key
-            needed. Each summary is saved as a Claude Code session you can continue with{' '}
-            <code>claude --resume</code>.
+            {agentSpec.hint}
+            {agentSpec.hintCode ? (
+              <>
+                {' '}
+                <code>{agentSpec.hintCode}</code>.
+              </>
+            ) : null}
           </div>
         )}
         <label className="field-label" htmlFor="llm-model">Model</label>
-        {isLocalAgentPreset(llmDraft.preset) && agentModels !== null && agentModels.length > 0 ? (
+        {agentSpec && readyModels && readyModels.length > 0 ? (
           <select
             id="llm-model"
             className="input"
             aria-label="Agent model"
-            value={agentModels.includes(llmDraft.model.trim()) ? llmDraft.model : ''}
+            value={readyModels.includes(llmDraft.model.trim()) ? llmDraft.model.trim() : ''}
             onChange={(e) => setLlmDraft({ ...llmDraft, model: e.target.value })}
           >
-            {!agentModels.includes(llmDraft.model.trim()) && (
+            {!readyModels.includes(llmDraft.model.trim()) && (
               <option value="">{llmDraft.model.trim() ? `${llmDraft.model} (saved)` : 'Select a model…'}</option>
             )}
-            {agentModels.map((m) => (
+            {readyModels.map((m) => (
               <option key={m} value={m}>{m}</option>
             ))}
           </select>
@@ -1114,15 +1182,37 @@ export function Settings(): React.JSX.Element {
             className="input"
             value={llmDraft.model}
             onChange={(e) => setLlmDraft({ ...llmDraft, model: e.target.value })}
-            placeholder={isLocalAgentPreset(llmDraft.preset) ? 'Loading models…' : 'llama3.1'}
-            disabled={isLocalAgentPreset(llmDraft.preset) && agentModels === null}
+            placeholder={agentSpec ? (agentProbe?.state === 'loading' ? 'Loading models…' : 'Enter model name') : 'llama3.1'}
+            disabled={!!agentSpec && agentProbe?.state === 'loading'}
           />
         )}
-        {isLocalAgentPreset(llmDraft.preset) && agentModels === null && !agentModelsError && (
+        {agentSpec && agentProbe?.state === 'loading' && (
           <div className="muted small">Loading models…</div>
         )}
-        {isLocalAgentPreset(llmDraft.preset) && agentModelsError && (
-          <div className="warn small" role="alert">{agentModelsError}</div>
+        {agentSpec?.probesNetwork && (
+          <div className="btn-row mt-2">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={agentProbe?.state === 'loading'}
+              onClick={() => probeAgent(llmDraft.preset as AgentPreset)}
+            >
+              {agentProbe?.state === 'loading'
+                ? 'Loading models…'
+                : agentProbe?.state === 'ready'
+                  ? 'Refresh models'
+                  : 'Load models'}
+            </button>
+          </div>
+        )}
+        {agentSpec?.probesNetwork && agentProbe === null && (
+          <div className="muted small">Click Load models to fetch available models via agy models, or type a model name.</div>
+        )}
+        {agentSpec && agentProbe?.state === 'error' && (
+          <div className="warn small" role="alert">{agentProbe.message}</div>
+        )}
+        {agentSpec && agentProbe?.state === 'ready' && agentProbe.status.models.length === 0 && (
+          <div className="warn small" role="alert">{agentProbe.status.error || agentSpec.emptyModelsHint}</div>
         )}
         {llmMessage && <p className="muted small mb-0">{llmMessage}</p>}
         <div className="btn-row">
@@ -1176,7 +1266,8 @@ export function Settings(): React.JSX.Element {
         </div>
       )}
       </>
-      )}
+      );
+      })()}
 
       {/* GPU belongs with the models it speeds up. */}
       {tab === 'models' && (

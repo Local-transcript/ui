@@ -1,13 +1,24 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ALL_LLM_PRESETS,
   DEFAULT_LLM_CONFIG,
   LLM_PRESETS,
+  LLM_PROVIDERS,
+  LOCAL_AGENT_PRESETS,
+  REMOTE_HTTP_PRESETS,
   claudeResumeCommand,
   createLlmClient,
+  getAgentStatus,
+  isLlmPreset,
+  isLocalAgentPreset,
   parseSummaryReply,
+  sessionResumeInfo,
+  summaryDestination,
   summaryUserPrompt,
+  switchPreset,
 } from './llm';
-import type { LlmConfig } from './llm';
+import type { LlmConfig, LlmPreset } from './llm';
+import { setCoreMode } from '../platform/core';
 
 const config: LlmConfig = {
   ...DEFAULT_LLM_CONFIG,
@@ -123,14 +134,135 @@ describe('LlmClient', () => {
 
 describe('LLM_PRESETS', () => {
   it('ships usable defaults for every preset', () => {
-    for (const [id, p] of Object.entries(LLM_PRESETS)) {
-      if (id === 'custom' || id === 'opencode' || id === 'claude') continue;
+    for (const id of ALL_LLM_PRESETS) {
+      const p = LLM_PRESETS[id];
+      if (id === 'custom' || isLocalAgentPreset(id)) continue;
       expect(p.baseUrl, id).toMatch(/^https?:\/\//);
     }
   });
 
-  it('lists the OpenCode preset', () => {
+  it('derives local agent and remote HTTP preset lists', () => {
+    expect(LOCAL_AGENT_PRESETS).toEqual(['opencode', 'claude', 'antigravity', 'codex']);
+    expect(REMOTE_HTTP_PRESETS).toEqual(['openai', 'openwebui', 'anthropic', 'custom']);
+    expect(isLlmPreset('antigravity')).toBe(true);
+    expect(isLlmPreset('codex')).toBe(true);
+    expect(isLlmPreset('anthropic')).toBe(true);
+    expect(isLlmPreset('unknown')).toBe(false);
     expect(LLM_PRESETS.opencode.label).toMatch(/opencode/i);
+    expect(LLM_PRESETS.antigravity.label).toMatch(/antigravity/i);
+    expect(LLM_PRESETS.codex.label).toMatch(/codex/i);
+  });
+
+  it('marks only network-probing local agents with probesNetwork', () => {
+    expect(LLM_PROVIDERS.antigravity.probesNetwork).toBe(true);
+    expect(
+      !LLM_PROVIDERS.codex.probesNetwork &&
+      !LLM_PROVIDERS.claude.probesNetwork &&
+      !LLM_PROVIDERS.opencode.probesNetwork,
+    ).toBe(true);
+  });
+});
+
+describe('switchPreset', () => {
+  it('is a no-op for the same preset unless enable is requested', () => {
+    const off: LlmConfig = { ...config, enabled: false };
+    expect(switchPreset(off, 'ollama')).toBe(off);
+    expect(switchPreset(off, 'ollama', { enable: true })).toEqual({ ...off, enabled: true });
+  });
+
+  it('clears baseUrl and resets model when entering a local agent', () => {
+    expect(switchPreset(config, 'antigravity')).toMatchObject({
+      preset: 'antigravity',
+      baseUrl: '',
+      model: '',
+    });
+    expect(switchPreset(config, 'claude')).toMatchObject({
+      preset: 'claude',
+      baseUrl: '',
+      model: 'opus',
+    });
+    expect(switchPreset({ ...config, preset: 'claude', baseUrl: '', model: 'opus' }, 'codex')).toMatchObject({
+      preset: 'codex',
+      baseUrl: '',
+      model: '',
+    });
+  });
+
+  it('resets baseUrl and model when leaving a local agent for an HTTP preset', () => {
+    const claude: LlmConfig = { ...config, preset: 'claude', baseUrl: '', model: 'opus' };
+    expect(switchPreset(claude, 'custom')).toMatchObject({ preset: 'custom', baseUrl: '', model: '' });
+    expect(switchPreset(claude, 'openai')).toMatchObject({
+      preset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+    });
+  });
+
+  it('preserves baseUrl and model on HTTP-to-HTTP switches when target defaults are blank', () => {
+    const openai: LlmConfig = {
+      ...config,
+      preset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+    };
+    expect(switchPreset(openai, 'custom')).toMatchObject({
+      preset: 'custom',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+    });
+    expect(switchPreset(config, 'openwebui')).toMatchObject({
+      preset: 'openwebui',
+      baseUrl: 'http://localhost:8080/api/v1',
+      model: 'llama3.1',
+    });
+  });
+});
+
+describe('summaryDestination', () => {
+  it('reports local Ollama as null and remote or CLI providers with clear destinations', () => {
+    expect(summaryDestination(config)).toBeNull();
+    expect(summaryDestination({ ...config, preset: 'openai', baseUrl: 'https://api.openai.com/v1' })).toBe(
+      'https://api.openai.com/v1',
+    );
+    expect(summaryDestination({ ...config, preset: 'claude', baseUrl: '', model: 'opus' })).toBe(
+      'api.anthropic.com (via Claude Code)',
+    );
+    expect(summaryDestination({ ...config, preset: 'antigravity', baseUrl: '', model: 'gemini' })).toBe(
+      'antigravity.google (via Antigravity)',
+    );
+    expect(summaryDestination({ ...config, preset: 'codex', baseUrl: '', model: 'o3' })).toBe(
+      'api.openai.com (via Codex)',
+    );
+    expect(summaryDestination({ ...config, preset: 'opencode', baseUrl: '', model: 'openai/gpt-4o' })).toBe(
+      'openai (via OpenCode)',
+    );
+    expect(summaryDestination({ ...config, preset: 'opencode', baseUrl: '', model: '' })).toBe(
+      'the provider OpenCode chooses',
+    );
+  });
+});
+
+describe('sessionResumeInfo', () => {
+  it('formats resume commands per provider and defaults omitted provider to Claude', () => {
+    expect(sessionResumeInfo('abc')).toEqual({
+      label: 'Claude Code',
+      command: 'cd ~ && claude --resume abc',
+    });
+    expect(sessionResumeInfo('abc', 'claude')).toEqual({
+      label: 'Claude Code',
+      command: 'cd ~ && claude --resume abc',
+    });
+    expect(sessionResumeInfo('abc', 'antigravity')).toEqual({
+      label: 'Antigravity',
+      command: 'cd ~ && agy --resume abc',
+    });
+    expect(sessionResumeInfo('abc', 'codex')).toEqual({
+      label: 'Codex',
+      command: 'cd ~ && codex resume abc',
+    });
+    expect(sessionResumeInfo('abc', 'opencode')).toBeNull();
+    expect(sessionResumeInfo('abc', 'openai')).toBeNull();
+    expect(sessionResumeInfo('abc', 'unknown' as LlmPreset)).toBeNull();
   });
 });
 
@@ -183,5 +315,118 @@ describe('claude preset', () => {
 
   it('builds the resume command', () => {
     expect(claudeResumeCommand('abc')).toBe('cd ~ && claude --resume abc');
+  });
+});
+
+describe('antigravity and codex presets', () => {
+  const antigravity: LlmConfig = { ...config, preset: 'antigravity', baseUrl: '', model: 'gemini-3-pro' };
+  const codex: LlmConfig = { ...config, preset: 'codex', baseUrl: '', model: 'gpt-5-codex' };
+
+  afterEach(() => {
+    setCoreMode(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('require a model but no base URL', () => {
+    expect(() => createLlmClient(antigravity)).not.toThrow();
+    expect(() => createLlmClient({ ...antigravity, model: '' })).toThrow(/model/i);
+    expect(() => createLlmClient(codex)).not.toThrow();
+    expect(() => createLlmClient({ ...codex, model: '' })).toThrow(/model/i);
+  });
+
+  it('require the desktop app outside Tauri', async () => {
+    await expect(getAgentStatus('antigravity')).rejects.toThrow(/desktop app/i);
+    await expect(getAgentStatus('codex')).rejects.toThrow(/desktop app/i);
+    await expect(createLlmClient(antigravity).summarize('T', 'Hi.')).rejects.toThrow(/desktop app/i);
+    await expect(createLlmClient(codex).testConnection()).rejects.toThrow(/desktop app/i);
+  });
+
+  it('require local-transcript-core in legacy desktop mode', async () => {
+    vi.stubGlobal('window', {
+      __TAURI_INTERNALS__: {
+        invoke: async () => {
+          throw new Error('should not invoke legacy Tauri commands');
+        },
+      },
+    });
+    await expect(getAgentStatus('antigravity')).rejects.toThrow(/local-transcript-core/i);
+    await expect(getAgentStatus('codex')).rejects.toThrow(/local-transcript-core/i);
+    await expect(createLlmClient(antigravity).summarize('T', 'Hi.')).rejects.toThrow(/local-transcript-core/i);
+    await expect(createLlmClient(codex).testConnection()).rejects.toThrow(/local-transcript-core/i);
+  });
+
+  it('probes scoped summary.agents in core mode and falls back cleanly on older cores', async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    setCoreMode(true);
+    vi.stubGlobal('window', {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args: unknown) => {
+          calls.push({ cmd, args });
+          const params = (args as { params?: { agent?: string } }).params;
+          if (params?.agent === 'antigravity') {
+            return {
+              antigravity: {
+                available: true,
+                binaryPath: '/usr/local/bin/agy',
+                version: '1.2.3',
+                models: ['gemini-3-pro'],
+              },
+            };
+          }
+          // Older core that only returns opencode and claude.
+          return { opencode: { available: false, binaryPath: null, version: null, models: [] } };
+        },
+      },
+    });
+
+    const agyStatus = await getAgentStatus('antigravity');
+    expect(agyStatus).toEqual({
+      available: true,
+      binaryPath: '/usr/local/bin/agy',
+      version: '1.2.3',
+      models: ['gemini-3-pro'],
+    });
+    expect(calls[0]).toEqual({
+      cmd: 'core_call',
+      args: { method: 'summary.agents', params: { agent: 'antigravity' } },
+    });
+
+    const codexStatus = await getAgentStatus('codex');
+    expect(codexStatus.available).toBe(false);
+    expect(codexStatus.models).toEqual([]);
+    expect(codexStatus.error).toMatch(/newer local-transcript-core/i);
+  });
+
+  it('routes summarize and testConnection through core RPCs with sessionProvider', async () => {
+    const calls: Array<{ cmd: string; args: unknown }> = [];
+    setCoreMode(true);
+    vi.stubGlobal('window', {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args: unknown) => {
+          calls.push({ cmd, args });
+          const method = (args as { method?: string }).method;
+          if (method === 'summary.test') return { models: ['gpt-5-codex'] };
+          return {
+            summary: 'Done.',
+            keyPoints: ['Shipped'],
+            actionItems: [],
+            sessionId: 'thr-9',
+            sessionProvider: 'codex',
+          };
+        },
+      },
+    });
+
+    const testRes = await createLlmClient(codex).testConnection();
+    expect(testRes).toEqual({ models: ['gpt-5-codex'] });
+    const sumRes = await createLlmClient(codex).summarize('Sync', 'Shipped.');
+    expect(sumRes).toEqual({
+      summary: 'Done.',
+      keyPoints: ['Shipped'],
+      actionItems: [],
+      sessionId: 'thr-9',
+      sessionProvider: 'codex',
+    });
+    expect(calls.map((c) => (c.args as { method?: string }).method)).toEqual(['summary.test', 'summary.text']);
   });
 });

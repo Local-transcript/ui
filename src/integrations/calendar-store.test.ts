@@ -39,6 +39,7 @@ describe('calendar store', () => {
     const store = await getCalendarStore();
     expect(store.activeProvider).toBe('caldav');
     expect(store.configs.graph).toMatchObject({ ...DEFAULT_CALENDAR_CONFIG, provider: 'graph' });
+    expect(store.configs.google).toMatchObject({ ...DEFAULT_CALENDAR_CONFIG, provider: 'google', calendarId: 'primary' });
   });
 
   it('migrates the legacy single-config shape', async () => {
@@ -65,5 +66,12 @@ describe('calendar store', () => {
 
   it('defaultCalendarStore is independent per call', () => {
     expect(defaultCalendarStore().configs).not.toBe(defaultCalendarStore().configs);
+  });
+
+  it('persists google calendarId per provider', async () => {
+    await setCalendarConfig({ ...DEFAULT_CALENDAR_CONFIG, provider: 'google', calendarId: 'team@group.calendar.google.com' });
+    const cfg = await getCalendarConfig();
+    expect(cfg.provider).toBe('google');
+    expect(cfg.calendarId).toBe('team@group.calendar.google.com');
   });
 });

@@ -22,7 +22,7 @@ function obsidianCore(): FakeCore {
   return core;
 }
 
-async function open(page: Page, core: FakeCore, path = '/#/settings/after'): Promise<void> {
+async function open(page: Page, core: FakeCore, path = '/#/settings/integrations'): Promise<void> {
   await installShell(page, core, core.subscribe());
   await page.goto(path);
 }

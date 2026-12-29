@@ -92,6 +92,20 @@ export class FakeCore {
   settings: Row = { 'migrate.filesImportedAt': 1, 'migrate.webviewImportedAt': 1 };
   private recording: { id: string; startedAt: number } | null = null;
   private recorded = new Set<string>();
+  /** Mind Flow (Notetaker) state — completely separate from meetings. */
+  notetakerProcessDelayMs = 40;
+  private notetakerActive: {
+    id: string;
+    title: string;
+    phase: 'recording' | 'paused' | 'stopping';
+    mode: 'speaker' | 'device' | 'dual';
+    startedAt: number;
+    pausedAt: number | null;
+    pausedMs: number;
+  } | null = null;
+  private notetakerProcessing = new Set<string>();
+  private notetakerNotes = new Map<string, Row>();
+  private notetakerSegments = new Map<string, Row[]>();
   private ids = 0;
   private clock = Date.now();
 
@@ -410,7 +424,14 @@ export class FakeCore {
         if (folder.link) throw `The vault folder is a symlink: ${path}`;
         if (folder.writable === false) throw `The vault folder is not writable: ${path}`;
         const config = (this.settings['obsidian-config'] ?? {}) as Row;
-        this.settings['obsidian-config'] = { enabled: false, subfolder: 'Meetings', ...config, vaultDir: path };
+        this.settings['obsidian-config'] = {
+          enabled: false,
+          subfolder: 'Meetings',
+          notetakerAutoExport: false,
+          notetakerSubfolder: 'Notetaker',
+          ...config,
+          vaultDir: path,
+        };
         return { path, writable: true, isVault: folder.isVault !== false };
       }
       case 'obsidian.write': {
@@ -534,9 +555,229 @@ export class FakeCore {
         return this.recorded.has(String(p.meetingId)) ? [{ track: '', chunks: ['000000.ogg'] }] : [];
       case 'mirror.dir':
         return { path: '/tmp/Local Transcribe' };
+
+      case 'notetaker.status':
+        return this.notetakerStatus();
+      case 'notetaker.start':
+        return this.notetakerStart(p);
+      case 'notetaker.stop':
+        return this.notetakerStop();
+      case 'notetaker.toggle':
+        if (this.notetakerActive) {
+          const stopped = this.notetakerStop();
+          return { action: 'stopped', ...stopped };
+        } else {
+          const started = this.notetakerStart(p);
+          return { action: 'started', ...started };
+        }
+      case 'notetaker.pause':
+        if (!this.notetakerActive) throw 'No Mind Flow recording is running.';
+        if (this.notetakerActive.phase === 'recording') {
+          this.notetakerActive.phase = 'paused';
+          this.notetakerActive.pausedAt = Date.now();
+          const note = this.notetakerNotes.get(this.notetakerActive.id);
+          if (note) note.phase = 'paused';
+          this.emit('notetaker.state', { id: this.notetakerActive.id, phase: 'paused' });
+        }
+        return null;
+      case 'notetaker.resume':
+        if (!this.notetakerActive) throw 'No Mind Flow recording is running.';
+        if (this.notetakerActive.phase === 'paused') {
+          if (this.notetakerActive.pausedAt) {
+            this.notetakerActive.pausedMs += Date.now() - this.notetakerActive.pausedAt;
+            this.notetakerActive.pausedAt = null;
+          }
+          this.notetakerActive.phase = 'recording';
+          const note = this.notetakerNotes.get(this.notetakerActive.id);
+          if (note) note.phase = 'recording';
+          this.emit('notetaker.state', { id: this.notetakerActive.id, phase: 'recording' });
+        }
+        return null;
+      case 'notetaker.list': {
+        const q = typeof p.query === 'string' ? p.query.trim().toLowerCase() : '';
+        const limit = typeof p.limit === 'number' && p.limit > 0 ? p.limit : Infinity;
+        const all = [...this.notetakerNotes.values()].sort((a, b) => Number(b.createdAt) - Number(a.createdAt));
+        const filtered = q
+          ? all.filter((n) => {
+              const title = String(n.title ?? '').toLowerCase();
+              const md = String(((n.transcript as Row | undefined)?.markdown) ?? '').toLowerCase();
+              return title.includes(q) || md.includes(q);
+            })
+          : all;
+        return filtered.slice(0, limit);
+      }
+      case 'notetaker.get': {
+        const id = String(p.id ?? '');
+        const note = this.notetakerNotes.get(id);
+        if (!note) throw `Notetaker note not found: ${id}`;
+        return { note, segments: this.notetakerSegments.get(id) ?? [] };
+      }
+      case 'notetaker.rename': {
+        const id = String(p.id ?? '');
+        const note = this.notetakerNotes.get(id);
+        if (!note) throw `Notetaker note not found: ${id}`;
+        note.title = String(p.title ?? '').trim() || 'Untitled Mind Flow';
+        if (this.notetakerActive?.id === id) this.notetakerActive.title = String(note.title);
+        this.emit('notetaker.changed', { id, phase: note.phase });
+        return null;
+      }
+      case 'notetaker.prepare': {
+        const id = String(p.id ?? '');
+        const note = this.notetakerNotes.get(id);
+        if (!note) throw `Notetaker note not found: ${id}`;
+        const fallback = Boolean(p.fallback);
+        const segs = this.notetakerSegments.get(id) ?? [];
+        const body = segs.map((s) => String(s.text)).join(' ');
+        note.phase = 'ready';
+        note.transcript = fallback
+          ? {
+              markdown: body || 'Clean paragraph transcript.',
+              mode: 'fallback',
+              fallbackReason: 'Requested clean paragraphs',
+              createdAt: this.now(),
+            }
+          : {
+              markdown: `## Summary\n\n${body || 'Key points from Mind Flow.'}\n\n## Next steps\n\n- Follow up on captured ideas`,
+              mode: 'llm',
+              model: 'fake-llm',
+              createdAt: this.now(),
+            };
+        this.emit('notetaker.changed', { id, phase: 'ready' });
+        return { id, phase: 'ready' };
+      }
+      case 'notetaker.delete': {
+        const id = String(p.id ?? '');
+        if (this.notetakerActive?.id === id) throw 'Cannot delete an active Mind Flow recording.';
+        this.notetakerNotes.delete(id);
+        this.notetakerSegments.delete(id);
+        this.notetakerProcessing.delete(id);
+        this.emit('notetaker.changed', { id, deleted: true });
+        return null;
+      }
+      case 'notetaker.exportObsidian': {
+        const id = String(p.id ?? '');
+        const note = this.notetakerNotes.get(id);
+        if (!note) throw `Notetaker note not found: ${id}`;
+        const cfg = (this.settings['obsidian-config'] ?? {}) as Row;
+        const vaultDir = typeof cfg.vaultDir === 'string' ? cfg.vaultDir.trim() : '';
+        if (!vaultDir) return { path: null, status: 'off' };
+        const subRaw = typeof cfg.notetakerSubfolder === 'string' ? cfg.notetakerSubfolder.trim() : 'Notetaker';
+        const sub = (subRaw || 'Notetaker').replace(/^[\\/]+|[\\/]+$/g, '');
+        if (/^[\\/]/.test(subRaw) || /^[a-z]:/i.test(subRaw) || sub.split(/[\\/]+/).some((part) => part === '..')) {
+          throw 'The subfolder must stay inside the vault.';
+        }
+        const safeTitle = String(note.title ?? 'Mind Flow').replace(/[\\/:*?"<>|]+/g, ' ').trim() || id;
+        const path = `${vaultDir.replace(/[\\/]+$/, '')}/${sub}/${safeTitle}.md`;
+        note.obsidian = { path, updatedAt: this.now() };
+        return { path, status: 'written' };
+      }
       default:
         return null;
     }
+  }
+
+  private notetakerStatus(): Row {
+    const a = this.notetakerActive;
+    const elapsedMs = a
+      ? Math.max(0, (a.pausedAt ?? Date.now()) - a.startedAt - a.pausedMs)
+      : 0;
+    return {
+      active: a
+        ? {
+            id: a.id,
+            title: a.title,
+            phase: a.phase,
+            mode: a.mode,
+            startedAt: a.startedAt,
+            elapsedMs,
+            levels: a.phase === 'recording' ? [-18] : [-90],
+          }
+        : null,
+      processingIds: [...this.notetakerProcessing],
+    };
+  }
+
+  private notetakerStart(p: Row): { id: string; title: string; phase: 'recording'; inputs: string[] } {
+    if (this.recording) throw 'A meeting recording is already running.';
+    if (this.notetakerActive) throw 'Mind Flow is already recording.';
+    const id = `nt-${++this.ids}`;
+    const startedAt = this.now();
+    const mode = (p.mode === 'device' || p.mode === 'dual' ? p.mode : 'speaker') as 'speaker' | 'device' | 'dual';
+    const title = String(p.title ?? '').trim() || `Mind Flow ${this.ids}`;
+    this.notetakerActive = { id, title, phase: 'recording', mode, startedAt, pausedAt: null, pausedMs: 0 };
+    this.notetakerNotes.set(id, {
+      id,
+      title,
+      mode,
+      phase: 'recording',
+      createdAt: startedAt,
+      startedAt,
+      durationMs: 0,
+      segmentCount: 0,
+    });
+    this.notetakerSegments.set(id, []);
+    this.emit('notetaker.state', { id, phase: 'recording' });
+    this.emit('notetaker.changed', { id, phase: 'recording' });
+    return { id, title, phase: 'recording', inputs: ['USB Mic'] };
+  }
+
+  private notetakerStop(): { id: string; phase: 'transcribing'; durationMs: number } {
+    if (!this.notetakerActive) throw 'No Mind Flow recording is running.';
+    const a = this.notetakerActive;
+    const durationMs = Math.max(1000, (a.pausedAt ?? Date.now()) - a.startedAt - a.pausedMs);
+    this.notetakerActive = null;
+    this.notetakerProcessing.add(a.id);
+    const note = this.notetakerNotes.get(a.id);
+    if (note) {
+      note.phase = 'transcribing';
+      note.endedAt = this.now();
+      note.durationMs = durationMs;
+    }
+    this.emit('notetaker.state', { id: a.id, phase: 'transcribing' });
+    this.emit('notetaker.changed', { id: a.id, phase: 'transcribing' });
+
+    const finish = (): void => {
+      const target = this.notetakerNotes.get(a.id);
+      if (!target) {
+        this.notetakerProcessing.delete(a.id);
+        return;
+      }
+      const segments = [
+        {
+          id: `seg-${++this.ids}`,
+          sessionId: a.id,
+          sequence: 0,
+          startMs: 0,
+          endMs: 3200,
+          text: 'First thought captured in Mind Flow.',
+        },
+        {
+          id: `seg-${++this.ids}`,
+          sessionId: a.id,
+          sequence: 1,
+          startMs: 3400,
+          endMs: 6800,
+          text: 'Second point to organize into a comprehensive transcript.',
+        },
+      ];
+      this.notetakerSegments.set(a.id, segments);
+      target.phase = 'ready';
+      target.segmentCount = segments.length;
+      target.asrModel = 'base';
+      target.transcript = {
+        markdown:
+          '## Key Thoughts\n\nFirst thought captured in Mind Flow. Second point to organize into a comprehensive transcript.\n\n- Keep notes separate from meetings',
+        mode: 'llm',
+        model: 'fake-llm',
+        createdAt: this.now(),
+      };
+      this.notetakerProcessing.delete(a.id);
+      this.emit('notetaker.state', { id: a.id, phase: 'ready' });
+      this.emit('notetaker.changed', { id: a.id, phase: 'ready' });
+    };
+
+    setTimeout(finish, this.notetakerProcessDelayMs);
+    return { id: a.id, phase: 'transcribing', durationMs };
   }
 }
 

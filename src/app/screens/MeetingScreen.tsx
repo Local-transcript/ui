@@ -34,6 +34,8 @@ import { useShortcuts } from '../App.tsx';
 import { enabledWrapSteps, usePrefsVersion, wrapPrefs } from '../preferences';
 import { validateCalendarConfig } from '../../integrations/calendar';
 import { remoteAsrActive, remoteAsrLabel } from '../../integrations/remote-asr';
+import { isCoreApp } from '../../platform/core';
+import { obsidianConfig, plainObsidianError, writeMeetingToObsidian } from '../obsidian';
 
 const FOLLOW_PREF = 'transcript-follow';
 
@@ -53,6 +55,7 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
   const [error, setError] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [exported, setExported] = useState<string[]>([]);
+  const [obsidianNote, setObsidianNote] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [follow, setFollow] = useState(() => getPref(FOLLOW_PREF) !== 'false');
   const [tab, setTabState] = useState<MeetingTab | null>(routeTab ?? null);
@@ -62,6 +65,7 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
   useEffect(() => {
     setTitleDraft(null);
     setExported([]);
+    setObsidianNote(null);
     setTabState(routeTab ?? null);
     void loadDetail(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -301,6 +305,33 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
                 >
                   Audio file
                 </button>
+                {isCoreApp() && obsidianConfig().vaultDir ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      close();
+                      setError(null);
+                      setObsidianNote(null);
+                      void writeMeetingToObsidian(m.id)
+                        .then((res) => {
+                          setObsidianNote(
+                            res.status === 'written'
+                              ? `Saved to Obsidian${res.path ? `: ${res.path}` : ''}`
+                              : res.status === 'side-copy'
+                                ? `Saved to Obsidian (app copy)${res.path ? `: ${res.path}` : ''}`
+                                : res.status === 'unchanged'
+                                  ? 'Obsidian note is already up to date.'
+                                  : 'Obsidian saving is turned off in Settings.',
+                          );
+                        })
+                        .catch((e: unknown) => setError(plainObsidianError(e)));
+                    }}
+                  >
+                    Save to Obsidian
+                  </button>
+                ) : null}
               </>
             )}
           </Popover>
@@ -329,6 +360,11 @@ export function MeetingScreen({ id, query, tab: routeTab }: { id: string; query?
           <button type="button" className="link-btn" onClick={() => void revealExport(exported[0]!).catch(() => undefined)}>
             Show in folder
           </button>
+        </p>
+      )}
+      {obsidianNote && (
+        <p className="muted small" role="status" aria-label="Obsidian save">
+          {obsidianNote}
         </p>
       )}
       {(m.unsavedChunks ?? 0) > 0 && (

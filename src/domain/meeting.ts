@@ -1,6 +1,7 @@
 import type { RecordingDiagnostics } from './audio-diagnostics';
 import type { MeetingAgenda } from './agenda';
 import type { StopStep } from './stop-trace';
+import type { AgentPreset } from '../integrations/llm';
 
 export type RecordingMode = 'speaker' | 'device' | 'dual' | 'file';
 
@@ -88,7 +89,7 @@ export interface Meeting {
   gitlabActionIssues?: { item: string; url: string; iid?: number; assignee?: string; project?: string; createdAt: number }[];
   /** People in the meeting (loaded from GitLab members or typed): owners, assignees, invitees. */
   participants?: Participant[];
-  /** LLM summary; `sessionId` = Claude Code session that produced it. */
+  /** LLM summary; `sessionId` = local agent CLI session that produced it. */
   summary?: {
     text: string;
     keyPoints: string[];
@@ -98,6 +99,7 @@ export interface Meeting {
     model: string;
     createdAt: number;
     sessionId?: string;
+    sessionProvider?: AgentPreset;
     /** The user reviewed or edited it. */
     reviewedAt?: number;
   };
@@ -134,6 +136,19 @@ export interface Meeting {
    * Obsidian). Written only by the core; a write from the app keeps it.
    */
   obsidian?: MeetingObsidian;
+  /** Gmail drafts and sent follow-up emails recorded by the core (newest last). */
+  gmailMessages?: GmailMessageRecord[];
+}
+
+export interface GmailMessageRecord {
+  id: string;
+  threadId?: string;
+  kind: 'draft' | 'sent';
+  to: string[];
+  cc?: string[];
+  subject: string;
+  createdAt: number;
+  webUrl?: string;
 }
 
 /** Where and what the core last wrote for a meeting; `copyPath` when it kept a hand-edited note and wrote beside it. */

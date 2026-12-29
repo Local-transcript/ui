@@ -15,8 +15,11 @@ import {
   findDateInText,
   fromLocalIso,
   icsDateToLocalIso,
+  isCalendarConfigured,
   parseCaldavReport,
   parseEwsFindItem,
+  parseFetchResponse,
+  parseGoogleEvents,
   parseGraphEvents,
   sogoCalendarUrl,
   parseIcsEvents,
@@ -48,6 +51,11 @@ describe('validateCalendarConfig', () => {
   it('requires EWS url + credentials', () => {
     const c: CalendarConfig = { ...DEFAULT_CALENDAR_CONFIG, provider: 'ews', username: 'u', password: 'p' };
     expect(validateCalendarConfig(c)).toMatch(/Exchange\.asmx/);
+  });
+  it('accepts Google Calendar with no server URL or credentials', () => {
+    const c: CalendarConfig = { ...DEFAULT_CALENDAR_CONFIG, provider: 'google', calendarId: 'primary' };
+    expect(validateCalendarConfig(c)).toBeNull();
+    expect(isCalendarConfigured(c)).toBe(true);
   });
 });
 
@@ -221,6 +229,50 @@ describe('fetch builders + parsers', () => {
     const [e] = parseEwsFindItem(xml);
     expect(e.title).toBe('Planning');
     expect(e.id).toBe('ews:abc');
+  });
+  it('parses Google Calendar v3 JSON events, skipping cancelled items and handling all-day dates', () => {
+    const raw = JSON.stringify({
+      items: [
+        {
+          id: 'ev1',
+          status: 'confirmed',
+          summary: 'Weekly Sync',
+          description: 'Agenda notes',
+          hangoutLink: 'https://meet.google.com/abc-defg-hij',
+          start: { dateTime: '2026-10-05T09:00:00' },
+          end: { dateTime: '2026-10-05T09:30:00' },
+        },
+        {
+          id: 'ev2',
+          status: 'cancelled',
+          summary: 'Cancelled',
+          start: { dateTime: '2026-10-05T11:00:00' },
+        },
+        {
+          id: 'ev3',
+          summary: 'Offsite',
+          start: { date: '2026-10-06' },
+          end: { date: '2026-10-07' },
+        },
+      ],
+    });
+    const events = parseGoogleEvents(raw);
+    expect(events).toHaveLength(2);
+    expect(events[0]).toMatchObject({
+      id: 'google:ev1',
+      title: 'Weekly Sync',
+      location: 'https://meet.google.com/abc-defg-hij',
+      description: 'Agenda notes',
+      provider: 'google',
+    });
+    expect(events[1]).toMatchObject({
+      id: 'google:ev3',
+      title: 'Offsite',
+      startIso: '2026-10-06T09:00',
+      allDay: true,
+      provider: 'google',
+    });
+    expect(parseFetchResponse('google', raw)).toEqual(events);
   });
 });
 

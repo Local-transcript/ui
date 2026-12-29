@@ -5,10 +5,11 @@
  */
 import { getPref, setPref, watchSaved } from '../platform/prefs';
 
-export type ShortcutId = 'record' | 'pause' | 'moment' | 'play' | 'back' | 'forward' | 'search';
+export type ShortcutId = 'record' | 'notetaker' | 'pause' | 'moment' | 'play' | 'back' | 'forward' | 'search';
 
 export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
   record: 'New recording / back to the running one',
+  notetaker: 'Start / stop Mind Flow (Notetaker)',
   pause: 'Pause / resume',
   moment: 'Mark a moment',
   play: 'Play / pause playback',
@@ -19,6 +20,7 @@ export const SHORTCUT_LABELS: Record<ShortcutId, string> = {
 
 export const DEFAULT_SHORTCUTS: Record<ShortcutId, string> = {
   record: 'Ctrl+N',
+  notetaker: 'Ctrl+Shift+M',
   pause: 'P',
   moment: 'M',
   play: 'Space',

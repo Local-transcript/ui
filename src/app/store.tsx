@@ -151,15 +151,20 @@ const LEGACY_TABS: Record<string, SettingsTab> = {
 export type MeetingTab = 'transcript' | 'notes' | 'gitlab' | 'calendar' | 'export';
 const MEETING_TABS: MeetingTab[] = ['transcript', 'notes', 'gitlab', 'calendar', 'export'];
 
+export type IntegrationId = 'obsidian' | 'google' | 'gitlab' | 'calendar';
+export const INTEGRATION_IDS: IntegrationId[] = ['obsidian', 'google', 'gitlab', 'calendar'];
+
 export type Route =
   | { name: 'home' }
   | { name: 'library'; view?: 'list' | 'month'; q?: string }
+  | { name: 'notetaker'; id?: string }
   | { name: 'active' }
   /** `q`: a search to pre-fill the transcript filter with (Library hits). */
   | { name: 'detail'; id: string; q?: string; tab?: MeetingTab }
   /** The guided wrap-up after Stop (or "Continue wrap-up"). */
   | { name: 'wrapup'; id: string; step?: WrapStepId }
-  | { name: 'settings'; tab?: SettingsTab }
+  /** `integration`: one integration's own page (Settings → Integrations → Obsidian, …). */
+  | { name: 'settings'; tab?: SettingsTab; integration?: IntegrationId }
   /** First-run setup (steps 1–7). */
   | { name: 'setup'; step?: number };
 
@@ -194,10 +199,18 @@ export function routeFromHash(h: string): Route {
     const q = h.includes('?q=') ? decodeURIComponent(h.split('?q=')[1] ?? '') : undefined;
     return { name: 'library', view: 'list', ...(q ? { q } : {}) };
   }
+  if (h === '#/notetaker') return { name: 'notetaker' };
+  if (h.startsWith('#/notetaker/')) {
+    const id = decodeURIComponent(h.slice(12));
+    return id ? { name: 'notetaker', id } : { name: 'notetaker' };
+  }
   if (h === '#/library/month' || h === '#/calendar') return { name: 'library', view: 'month' };
   if (h === '#/settings') return { name: 'settings' };
   if (h.startsWith('#/settings/')) {
     const raw = h.slice(11);
+    const [head, sub] = raw.split('/');
+    if (head === 'integrations' && INTEGRATION_IDS.includes(sub as IntegrationId))
+      return { name: 'settings', tab: 'integrations', integration: sub as IntegrationId };
     const tab = LEGACY_TABS[raw] ?? (SETTINGS_TABS.includes(raw as SettingsTab) ? (raw as SettingsTab) : undefined);
     return tab ? { name: 'settings', tab } : { name: 'settings' };
   }
@@ -217,8 +230,10 @@ export function hashOf(r: Route): string {
       return '#/active';
     case 'library':
       return r.view === 'month' ? '#/library/month' : `#/library${r.q ? `?q=${encodeURIComponent(r.q)}` : ''}`;
+    case 'notetaker':
+      return r.id ? `#/notetaker/${encodeURIComponent(r.id)}` : '#/notetaker';
     case 'settings':
-      return r.tab ? `#/settings/${r.tab}` : '#/settings';
+      return r.integration ? `#/settings/integrations/${r.integration}` : r.tab ? `#/settings/${r.tab}` : '#/settings';
     case 'setup':
       return `#/setup/${r.step ?? 1}`;
     case 'wrapup':
@@ -1389,6 +1404,7 @@ export function AppProvider({ children }: { children: React.ReactNode }): React.
         model: llmConfig.model.trim(),
         createdAt: Date.now(),
         ...(result.sessionId ? { sessionId: result.sessionId } : {}),
+        ...(result.sessionProvider ? { sessionProvider: result.sessionProvider } : {}),
       };
       const updated = await updateMeeting(meetingId, { summary });
       if (updated) setDetailMeeting((d) => (d && d.id === meetingId ? updated : d));

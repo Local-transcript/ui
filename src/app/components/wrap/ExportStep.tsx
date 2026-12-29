@@ -7,6 +7,9 @@ import { wikiSummaryTitle } from '../../../integrations/gitlab';
 import { exportBaseName, exportPrefs } from '../../preferences';
 import { gitlabReady } from './SummaryStep.tsx';
 import { isDesktopApp } from '../../../platform/desktop';
+import { isCoreApp } from '../../../platform/core';
+import { obsidianConfig, plainObsidianError, writeMeetingToObsidian } from '../../obsidian';
+import { GmailStep } from './GmailStep.tsx';
 
 const FORMATS: Array<{ id: ExportFormat; name: string; detail: string }> = [
   { id: 'md', name: 'Markdown', detail: 'Summary, actions, transcript' },
@@ -36,6 +39,9 @@ export function ExportStep({
   const [wiki, setWiki] = useState(prefs.wiki);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
+  const [obsidianBusy, setObsidianBusy] = useState(false);
+  const [obsidianMsg, setObsidianMsg] = useState<string | null>(null);
+  const obsVault = isCoreApp() ? obsidianConfig().vaultDir : '';
   const chosen = FORMATS.filter((f) => on[f.id] && (f.id === 'audio' ? !m.audioRemovedAt : m.transcriptionStatus === 'completed'));
   const base = exportBaseName(prefs.fileName, m.title, m.startedAt);
   const folder = storageDir ? `${storageDir}/${folderName(m)}/` : null;
@@ -127,6 +133,42 @@ export function ExportStep({
           Saved to {saved.join(', ')}
         </p>
       )}
+      {obsVault && (
+        <div className="set-row mt-4" aria-label="Save to Obsidian">
+          <span className="grow">
+            <b>Obsidian</b>{' '}
+            <small className="muted">
+              {obsidianMsg ?? (m.obsidian?.path ? `[x] ${m.obsidian.copyPath ?? m.obsidian.path}` : obsVault)}
+            </small>
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={obsidianBusy}
+            onClick={() => {
+              setObsidianBusy(true);
+              setObsidianMsg(null);
+              void writeMeetingToObsidian(m.id)
+                .then((res) => {
+                  setObsidianMsg(
+                    res.status === 'written'
+                      ? `[x] Saved${res.path ? `: ${res.path}` : ''}`
+                      : res.status === 'side-copy'
+                        ? `[x] Saved app copy${res.path ? `: ${res.path}` : ''}`
+                        : res.status === 'unchanged'
+                          ? '[x] Up to date in Obsidian'
+                          : 'Obsidian saving is turned off in Settings.',
+                  );
+                })
+                .catch((e: unknown) => onError(plainObsidianError(e)))
+                .finally(() => setObsidianBusy(false));
+            }}
+          >
+            {obsidianBusy ? 'Saving…' : 'Save to Obsidian'}
+          </button>
+        </div>
+      )}
+      <GmailStep meeting={m} onError={onError} />
     </div>
   );
 }

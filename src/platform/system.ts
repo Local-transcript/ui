@@ -111,3 +111,21 @@ export function formatBytes(n: number | null | undefined): string {
   if (n >= 1e3) return `${Math.round(n / 1e3)} KB`;
   return `${n} B`;
 }
+
+export interface ObsidianVault {
+  path: string;
+  name: string;
+  open: boolean;
+}
+
+export interface ObsidianInstall {
+  installed: boolean;
+  foundAt: string;
+  vaults: ObsidianVault[];
+}
+
+/** Is Obsidian installed here, and which vaults does it know? Outside the shell: not installed. */
+export async function detectObsidian(): Promise<ObsidianInstall> {
+  if (!isDesktopApp()) return { installed: false, foundAt: '', vaults: [] };
+  return invokeDesktop<ObsidianInstall>('native_obsidian_detect');
+}

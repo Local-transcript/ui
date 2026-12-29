@@ -147,7 +147,7 @@ it('builds on an old browser value when the file has none', async () => {
   readable = true;
   await loadNativeSettings();
   await setCalendarConfig(account('caldav'));
-  expect(Object.values(savedCalendars().configs).map((c) => c.password)).toEqual(['secret-caldav', 'secret-graph', 'secret-ews']);
+  expect(Object.values(savedCalendars().configs).map((c) => c.password)).toEqual(['secret-caldav', 'secret-graph', 'secret-ews', '']);
 });
 
 it('imports nothing of the old app while the file cannot be read', async () => {
