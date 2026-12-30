@@ -100,4 +100,36 @@ test.describe('Notetaker (Mind Flow)', () => {
     await subInput.press('Enter');
     await expect(page.getByText('/tmp/my-vault/Inbox/MindFlow/')).toBeVisible();
   });
+
+  test('Export .md saves through the desktop shell and says where the file went', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const core = lookCore();
+    core.notetakerProcessDelayMs = 40;
+    await openApp(page, core, '/#/notetaker');
+
+    await page.getByRole('button', { name: /Start Mind Flow/ }).click();
+    await page.getByRole('button', { name: /Stop Mind Flow/ }).click();
+    const reader = page.getByRole('region', { name: 'Mind Flow reader' });
+    await expect(reader.getByText('First thought captured in Mind Flow.')).toBeVisible();
+
+    await reader.getByRole('button', { name: 'Copy Markdown' }).click();
+    await expect(reader.getByRole('button', { name: 'Copy Markdown' })).toHaveText('[x] Copied');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('First thought captured in Mind Flow.');
+
+    await reader.getByRole('button', { name: 'Export .md' }).click();
+    const saved = reader.getByRole('status', { name: 'Export saved' });
+    await expect(saved).toContainText('/home/me/Downloads/');
+    await expect(saved).toContainText('.md');
+    await saved.getByRole('button', { name: 'Show in folder' }).click();
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as { __exports: { name: string; bytes: number; head: string }[]; __revealed: string[] };
+      return { exports: w.__exports, revealed: w.__revealed };
+    });
+    expect(result.exports).toHaveLength(1);
+    expect(result.exports[0]!.name).toMatch(/\.md$/);
+    expect(result.exports[0]!.head).toMatch(/^# /);
+    expect(result.exports[0]!.bytes).toBeGreaterThan(40);
+    expect(result.revealed[0]).toBe(`/home/me/Downloads/${result.exports[0]!.name}`);
+  });
 });

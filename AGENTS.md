@@ -24,7 +24,7 @@ Spec source of truth: `/home/gsierock/obsidian_vaults/gs_n/local-transcribe/MVP.
 - **Be concise. Every response.** Short sentences, bullet points, no filler, no restating the request, no play-by-play of tool calls. State what changed and the command/result that verified it. Skip optional commentary unless asked.
 
 ## Design
-- **Every UI change starts from `DESIGN.md`** ("Halftone Window": framed windows with black title bars on a dotted desk, pink brand field with halftone, one hot accent, Archivo Black caps + JetBrains Mono, 0 radius, hard offset ink shadows; brand/accent/depth are user-themable via Settings → Appearance, `src/app/theme.ts`). Check its rules before touching CSS or markup; `docs/REDESIGN.md` maps it onto the app's screens and components.
+- **Every UI change starts from `DESIGN.md`** ("Oats": cream canvas, quiet hairline cards, oat brand field, one olive accent, system serif titles + system sans, 12 px corners, soft shadows; brand/accent/depth are user-themable via Settings → Appearance, `src/app/theme.ts`). Check its rules before touching CSS or markup; `docs/REDESIGN.md` maps it onto the app's screens and components.
 
 ## Intended stack
 - TypeScript + React + Vite, packaged with Tauri v2 (`src-tauri/`). Test: Vitest + Playwright.

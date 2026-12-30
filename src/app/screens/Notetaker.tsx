@@ -32,6 +32,7 @@ import {
   subfolderProblem,
   type ObsidianConfig,
 } from '../obsidian';
+import { revealExport, saveExport } from '../../features/meetings/exports';
 import { useApp } from '../store.tsx';
 
 const MODES: Array<{ value: NotetakerMode; label: string }> = [
@@ -153,8 +154,10 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [copiedMd, setCopiedMd] = useState(false);
-  const [copiedCli, setCopiedCli] = useState(false);
+  const [copiedMd, setCopiedMd] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [copiedCli, setCopiedCli] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [exportSaved, setExportSaved] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [obs, setObs] = useState<ObsidianConfig>(obsidianConfig);
   const [obsSubfolder, setObsSubfolder] = useState<string>(() => obsidianConfig().notetakerSubfolder);
   const [obsSaving, setObsSaving] = useState(false);
@@ -182,7 +185,9 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
   useEffect(() => {
     setRenaming(false);
     setConfirmDelete(false);
-    setCopiedMd(false);
+    setCopiedMd('idle');
+    setExportSaved(null);
+    setExportError(null);
     setObsFeedback(null);
     if (id) {
       void notetakerStore.select(id);
@@ -220,9 +225,9 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
   };
 
   const handleCopyCli = async (): Promise<void> => {
-    await navigator.clipboard?.writeText(NOTETAKER_CLI_TOGGLE).catch(() => undefined);
-    setCopiedCli(true);
-    setTimeout(() => setCopiedCli(false), 1800);
+    const ok = await copyText(NOTETAKER_CLI_TOGGLE);
+    setCopiedCli(ok ? 'copied' : 'failed');
+    setTimeout(() => setCopiedCli('idle'), 1800);
   };
 
   const handleCopyMarkdown = async (): Promise<void> => {
@@ -231,23 +236,24 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
       selectedNote.transcript?.markdown?.trim() ||
       segments.map((s) => `[${formatTimestamp(s.startMs)}] ${s.text}`).join('\n');
     if (!text) return;
-    await navigator.clipboard?.writeText(text).catch(() => undefined);
-    setCopiedMd(true);
-    setTimeout(() => setCopiedMd(false), 1800);
+    const ok = await copyText(text);
+    setCopiedMd(ok ? 'copied' : 'failed');
+    setTimeout(() => setCopiedMd('idle'), 1800);
   };
 
-  const handleDownloadMarkdown = (): void => {
+  const handleDownloadMarkdown = async (): Promise<void> => {
     if (!selectedNote) return;
-    const md = formatNotetakerExportMarkdown(selectedNote, segments);
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = notetakerExportFilename(selectedNote);
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    setExportError(null);
+    setExportSaved(null);
+    try {
+      const md = formatNotetakerExportMarkdown(selectedNote, segments);
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      // Desktop webviews ignore <a download>; saveExport writes through the shell.
+      const path = await saveExport(notetakerExportFilename(selectedNote), blob);
+      if (path) setExportSaved(path);
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   const handleExportObsidian = async (): Promise<void> => {
@@ -440,8 +446,8 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
           </p>
           <div className="row wrap">
             <code className="select-all">{NOTETAKER_CLI_TOGGLE}</code>
-            <button type="button" className="btn btn-sm" onClick={() => void handleCopyCli()}>
-              {copiedCli ? '[x] Copied' : 'Copy'}
+            <button type="button" className="btn btn-sm" aria-label="Copy shortcut command" onClick={() => void handleCopyCli()}>
+              {copiedCli === 'copied' ? '[x] Copied' : copiedCli === 'failed' ? '[!] Copy failed' : 'Copy'}
             </button>
           </div>
         </div>
@@ -623,16 +629,17 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
                   <button
                     type="button"
                     className="btn btn-sm"
+                    aria-label="Copy Markdown"
                     disabled={!selectedNote.transcript?.markdown && segments.length === 0}
                     onClick={() => void handleCopyMarkdown()}
                   >
-                    {copiedMd ? '[x] Copied' : 'Copy Markdown'}
+                    {copiedMd === 'copied' ? '[x] Copied' : copiedMd === 'failed' ? '[!] Copy failed' : 'Copy Markdown'}
                   </button>
                   <button
                     type="button"
                     className="btn btn-sm"
                     disabled={!selectedNote.transcript?.markdown && segments.length === 0}
-                    onClick={handleDownloadMarkdown}
+                    onClick={() => void handleDownloadMarkdown()}
                   >
                     Export .md
                   </button>
@@ -695,6 +702,19 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
                   )}
                 </div>
 
+                {exportSaved && (
+                  <p className="muted small mt-0 mb-2" role="status" aria-label="Export saved">
+                    Saved to {exportSaved}{' '}
+                    <button type="button" className="link-btn" onClick={() => void revealExport(exportSaved).catch(() => undefined)}>
+                      Show in folder
+                    </button>
+                  </p>
+                )}
+                {exportError && (
+                  <p className="error small mt-0 mb-2" role="alert">
+                    [!] {exportError}
+                  </p>
+                )}
                 {obsFeedback && (
                   <p
                     className={`${obsFeedback.kind === 'error' ? 'error' : 'muted'} small mt-0 mb-2`}
@@ -797,4 +817,14 @@ export function Notetaker({ id }: { id?: string }): React.JSX.Element {
       )}
     </div>
   );
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard?.writeText) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }

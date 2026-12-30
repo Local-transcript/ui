@@ -103,9 +103,9 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     await shot(page, 'look-2-good');
     await button(page, 'Undo').click();
     await expect(lines(page)).toHaveText(['Look changed: colours, corners. Undone.']);
-    await expect(html(page)).not.toHaveClass(/rounded/);
-    expect(await css(page, '--hot')).toBe('#ff4e7e');
-    expect((await look()).look.corners).toBe(0);
+    await expect(html(page)).toHaveClass(/rounded/);
+    expect(await css(page, '--hot')).toBe('#5b6f00');
+    expect((await look()).look.corners).toBe(12);
 
     await act(page, 'dark');
     await expect(html(page)).toHaveCSS('color-scheme', 'dark');
@@ -127,7 +127,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     expect(frame).not.toBe(2);
     await button(page, 'Undo').click();
     await expect(lines(page)).toHaveText(['Look changed: corners. Undone.', 'Look changed: frames. Undone.']);
-    await expect(html(page)).not.toHaveClass(/rounded/);
+    await expect(html(page)).toHaveClass(/rounded/);
 
     // The lines and what was undone are still there after a restart of the app.
     await page.reload();
@@ -205,7 +205,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
     // One line or one for each try: that is up to the core.
     await expect(lines(page).first()).toBeVisible();
     for (const line of await lines(page).all()) await expect(line).toHaveText(REFUSED);
-    expect((await look()).look.corners).toBe(0);
+    expect((await look()).look.corners).toBe(12);
     await expect(panel(page).getByRole('group', { name: 'Allow look changes' })).toHaveCount(0);
     await expectFits(page);
     await shot(page, 'look-5-off');
@@ -340,7 +340,7 @@ for (const size of SIZES) test.describe(`${size.width} px`, () => {
 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Control+Shift+L');
-    await expect(html(page)).not.toHaveClass(/rounded/);
+    await expect(html(page)).toHaveClass(/rounded/);
     await expect(row('Standard look')).toContainText('In use');
     expect(await look()).toMatchObject({ id: 'standard', look: { corners: 0 } });
   });

@@ -6,37 +6,37 @@
  * values on <html>. Reading is tolerant: a missing or unknown value is the
  * standard one.
  */
-import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, isHex, loadAppearance, mix, readablePair, textOn, type Appearance } from './theme';
+import { DEFAULT_APPEARANCE, PRESETS, blend, contrast, dotsFromBrand, isHex, loadAppearance, mix, readablePair, textOn, type Appearance } from './theme';
 import { coreCall, isOldCore, tryAgain, within as inTime } from '../platform/core';
 import { ownSave } from '../platform/save-refusal';
 
 export const STANDARD_COLOURS = {
-  page: '#ffffff', // behind everything
+  page: '#f7f7f2', // behind everything
   surface: '#ffffff', // cards, menus, buttons
-  panel: '#eeedef', // grey areas
+  panel: '#eaebe5', // oat areas
   field: '#ffffff', // inside of inputs and lists
-  fieldLine: '#000000', // their frame
-  wash: '#fff3f6', // focused input, active line, warnings
-  text: '#000000',
-  muted: '#5c5a60', // secondary text
-  faint: '#8a8790', // placeholder and disabled text
-  link: '#c2185b', // links, times; errors too while it is a red (see `danger`)
-  line: '#000000', // frames
-  rule: '#d6d3d9', // thin lines between rows
-  bar: '#000000', // title bars, footer, recording screen
-  onBar: '#ffffff',
-  onBarSoft: '#d8d6db', // secondary text on bar and selected
-  barMark: '#f48ca8', // marks and small labels on bar and selected
-  selected: '#000000', // active tab, chosen card
-  onSelected: '#ffffff',
-  button: '#000000', // strong button, ticked box
+  fieldLine: '#d5d5d2', // their frame
+  wash: '#f2f6e1', // focused input, active line, warnings
+  text: '#292929',
+  muted: '#4e4d4b', // secondary text
+  faint: '#5c5a4e', // placeholder and disabled text
+  link: '#5b6f00', // links, times; errors too while it is a red (see `danger`)
+  line: '#d5d5d2', // frames
+  rule: '#d5d5d2', // thin lines between rows
+  bar: '#ffffff', // title bars, footer, recording screen
+  onBar: '#292929',
+  onBarSoft: '#4e4d4b', // secondary text on bar and selected
+  barMark: '#5b6f00', // marks and small labels on bar and selected
+  selected: '#e5eacd', // active tab, chosen card
+  onSelected: '#292929',
+  button: '#5b6f00', // strong button, ticked box
   onButton: '#ffffff',
-  brand: '#f48ca8', // page heads, hovered rows
-  onBrand: '#000000',
-  accent: '#ff4e7e', // the one main action, REC lamp, focus ring
-  onAccent: '#000000',
-  dots: '#d6336c', // dots on brand
-  dotsQuiet: '#c9c6cc', // dots on panel, unplayed part of the wave
+  brand: '#e5eacd', // page heads, hovered rows
+  onBrand: '#292929',
+  accent: '#5b6f00', // the one main action, REC lamp, focus ring
+  onAccent: '#ffffff',
+  dots: '#b2c248', // dots on brand
+  dotsQuiet: '#d5d5d2', // dots on panel, unplayed part of the wave
 };
 export type LookColour = keyof typeof STANDARD_COLOURS;
 export const LOOK_COLOURS = Object.keys(STANDARD_COLOURS) as LookColour[];
@@ -121,14 +121,14 @@ export const STANDARD_LOOK: Look = {
   format: 1,
   base: 'light',
   colors: STANDARD_COLOURS,
-  corners: 0,
-  frame: 2,
-  shadow: { kind: 'hard', depth: 1, color: '#000000' },
+  corners: 12,
+  frame: 1,
+  shadow: { kind: 'soft', depth: 1, color: '#292929' },
   spacing: 1,
-  caps: true,
-  dots: true,
+  caps: false,
+  dots: false,
   motion: true,
-  fonts: { titles: 'archivo', text: 'jetbrains' },
+  fonts: { titles: 'system-serif', text: 'system' },
 };
 
 /** The core's ready-made Night, mirrored for sealed UI screenshots and tests. */
@@ -245,10 +245,27 @@ export function withChanges(look: Look, changes: LookChanges): Look {
   };
 }
 
-/** The older `appearance` setting as a look; it draws exactly what it always drew. */
+const OLD_HALFTONE: Appearance = { brand: '#f48ca8', accent: '#ff4e7e', depth: 1, halftone: true, motion: true };
+
+const sameAppearance = (a: Appearance, b: Appearance): boolean =>
+  a.brand.toLowerCase() === b.brand && a.accent.toLowerCase() === b.accent && a.depth === b.depth && a.halftone === b.halftone && a.motion === b.motion;
+
+const textFor = (background: string, text: string, before: string): string =>
+  text !== textOn(before).color && readablePair(text, background) ? text : textOn(background).color;
+
+/** The older `appearance` setting as a look. The old Halftone default becomes the standard look. */
 export function fromAppearance(a: Appearance): Look {
+  if (sameAppearance(a, OLD_HALFTONE) || sameAppearance(a, DEFAULT_APPEARANCE)) return STANDARD_LOOK;
   const brand = a.brand.toLowerCase();
-  const own = brand !== DEFAULT_APPEARANCE.brand && { brand, barMark: brand, dots: mix(brand, 0, 0.38), wash: mix(brand, 255, 0.9) };
+  const mark = readablePair(brand, STANDARD_LOOK.colors.bar) && readablePair(brand, STANDARD_LOOK.colors.selected) ? { barMark: brand } : {};
+  const onBrand = textFor(brand, STANDARD_LOOK.colors.onBrand, STANDARD_LOOK.colors.brand);
+  const own = brand !== DEFAULT_APPEARANCE.brand && {
+    brand,
+    onBrand,
+    ...mark,
+    dots: dotsFromBrand(brand, onBrand),
+    wash: mix(brand, 255, 0.9),
+  };
   return withChanges(STANDARD_LOOK, {
     colors: { ...own, accent: a.accent.toLowerCase(), onAccent: textOn(a.accent).color },
     shadow: { depth: a.depth },
@@ -261,7 +278,7 @@ export function fromAppearance(a: Appearance): Look {
 
 /** A font with its own weights: titles, titles inside a row, then semi, bold, heavy text. */
 const FONTS: Record<TitleFont, { stack: string; title: number; text: [number, number, number] }> = {
-  archivo: { stack: '', title: 400, text: [600, 700, 800] },
+  archivo: { stack: '"Archivo Black", "Arial Black", Impact, sans-serif', title: 400, text: [600, 700, 800] },
   jetbrains: { stack: 'var(--font-mono)', title: 800, text: [600, 700, 800] },
   system: { stack: '"Adwaita Sans", "Segoe UI", "Noto Sans", "Helvetica Neue", system-ui, sans-serif', title: 600, text: [500, 600, 600] },
   'system-serif': { stack: 'ui-serif, Georgia, "Noto Serif", "Times New Roman", serif', title: 700, text: [600, 700, 700] },
@@ -311,9 +328,8 @@ const arrow = (hex: string): string =>
   `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23${hex.slice(1)}' stroke-width='2.2'/%3E%3C/svg%3E")`;
 
 /**
- * The CSS values and classes of a look. A value that is the style sheet's own
- * is left out where it depends on others (spacing, fonts, frames, shadows), so
- * the standard look is the style sheet itself.
+ * The CSS values and classes of a look. Structural tokens are always written
+ * so a look can leave the style sheet's standard values.
  */
 export function lookStyle(look: Look): { vars: Record<string, string>; classes: string[] } {
   const c = look.colors;
@@ -331,38 +347,31 @@ export function lookStyle(look: Look): { vars: Record<string, string>; classes: 
   vars['--select-block'] = c.bar;
   vars['--select-arrow'] = arrow(c.onBar);
 
-  if (look.corners) {
-    vars['--corner'] = px(look.corners);
-    vars['--corner-sm'] = px(Math.round(look.corners * 0.7));
-  }
-  if (look.frame !== 2) {
-    vars['--frame-w'] = px(look.frame);
-    vars['--small-w'] = px(Math.min(look.frame, 2));
-    vars['--thin-w'] = px(Math.min(look.frame, 1.5));
-    if (look.frame < 2) Object.assign(vars, { '--edge': px(look.frame * 3), '--edge-sm': '3px', '--edge-xs': '2px' });
-  }
+  vars['--corner'] = px(look.corners);
+  vars['--corner-sm'] = px(Math.round(look.corners * 0.7));
+  vars['--frame-w'] = px(look.frame);
+  vars['--small-w'] = px(Math.min(look.frame, 2));
+  vars['--thin-w'] = px(Math.min(look.frame, 1.5));
+  if (look.frame < 2) Object.assign(vars, { '--edge': px(look.frame * 3), '--edge-sm': '3px', '--edge-xs': '2px' });
+  else Object.assign(vars, { '--edge': '12px', '--edge-sm': '6px', '--edge-xs': '4px' });
 
   const { kind, depth, color } = look.shadow;
   vars['--shadow'] = color;
   vars['--sk'] = px(depth);
-  if (kind !== 'hard') {
-    for (const [name, n] of Object.entries(SHADOWS)) {
-      vars[`--sh-${name}`] = kind === 'none' ? '0 0 #0000' : `0 ${px((n * depth) / 2)} ${px(n * 4 * depth)} ${color}40`;
-    }
-    vars['--sh-focus'] = `0 0 0 2px ${c.accent}`;
+  for (const [name, n] of Object.entries(SHADOWS)) {
+    vars[`--sh-${name}`] =
+      kind === 'none' ? '0 0 #0000' : kind === 'soft' ? `0 ${px((n * depth) / 2)} ${px(n * 4 * depth)} ${color}40` : `${px(n * depth)} ${px(n * depth)} 0 ${color}`;
   }
+  vars['--sh-focus'] = kind === 'hard' ? `${px(4 * depth)} ${px(4 * depth)} 0 ${c.accent}` : `0 0 0 2px ${c.accent}`;
+  vars['--sh-stop'] = kind === 'hard' ? `${px(6 * depth)} ${px(6 * depth)} 0 ${c.onBar}` : kind === 'none' ? '0 0 #0000' : `0 ${px(3 * depth)} ${px(24 * depth)} ${color}40`;
 
   if (look.spacing !== 1) for (const [name, n] of Object.entries(SPACES)) vars[`--space-${name}`] = px(n * look.spacing);
-  if (!look.caps) vars['--caps'] = 'none';
+  vars['--caps'] = look.caps ? 'uppercase' : 'none';
   const [titles, text] = [FONTS[look.fonts.titles], FONTS[look.fonts.text]];
-  if (look.fonts.titles !== 'archivo') {
-    vars['--font-display'] = titles.stack;
-    vars['--display-weight'] = vars['--display-weight-in'] = String(titles.title);
-  }
-  if (look.fonts.text !== 'jetbrains') {
-    vars['--font-text'] = text.stack;
-    ['semi', 'bold', 'heavy'].forEach((name, i) => (vars[`--weight-${name}`] = String(text.text[i])));
-  }
+  vars['--font-display'] = titles.stack;
+  vars['--display-weight'] = vars['--display-weight-in'] = String(titles.title);
+  vars['--font-text'] = text.stack;
+  ['semi', 'bold', 'heavy'].forEach((name, i) => (vars[`--weight-${name}`] = String(text.text[i])));
 
   const classes = [
     !look.dots && 'noht no-dots',

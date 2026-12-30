@@ -63,16 +63,16 @@ describe('the copy for the first picture', () => {
     expect(check(colours({ onAccent: '#ffffff' }))).toBeNull();
     expect(check(colours({ surface: '#ffff00', text: '#ffffff' }, STANDARD_LOOK))).toBeNull();
     // Pairs over dots count only while dots are on.
-    expect(readable(colours({ dots: '#101010' }, STANDARD_LOOK))).toBe(false);
+    expect(readable(withChanges(STANDARD_LOOK, { colors: { dots: '#101010' }, dots: true }))).toBe(false);
     expect(readable(withChanges(STANDARD_LOOK, { colors: { dots: '#101010' }, dots: false }))).toBe(true);
-    expect(readable(colours({ accent: '#ffffff' }, STANDARD_LOOK))).toBe(false); // white dots behind white text while recording
+    expect(readable(withChanges(STANDARD_LOOK, { colors: { accent: '#ffffff' }, dots: true }))).toBe(false); // white dots behind white text while recording
   });
 
   it('is used when it equals a ready-made look, and only then without the full check', () => {
     for (const { name, brand, accent } of PRESETS) {
       const look = fromAppearance({ ...DEFAULT_APPEARANCE, brand, accent });
       expect(check(look), name).toEqual(look);
-      if (name !== 'Halftone') expect(check(withChanges(look, { corners: 4 })), name).toBeNull();
+      if (name !== 'Granola') expect(check(withChanges(look, { colors: { text: '#ffffff', surface: '#ffffff' } })), name).toBeNull();
     }
     expect(check({ ...fromAppearance({ ...DEFAULT_APPEARANCE, ...PRESETS[1]! }), css: 'x' })).toBeNull();
   });
@@ -87,7 +87,7 @@ describe('the copy for the first picture', () => {
 
   it('judges converted presets like the core: weak placeholder text on the warning box', () => {
     const readableNames = PRESETS.filter((p) => readable(fromAppearance({ ...DEFAULT_APPEARANCE, brand: p.brand, accent: p.accent }))).map((p) => p.name);
-    expect(readableNames).toEqual(['Halftone']);
+    expect(readableNames).toEqual(['Granola', 'Halftone', 'Sunflower', 'Harbour', 'Meadow']);
   });
 });
 

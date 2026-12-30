@@ -149,7 +149,7 @@ it('errors and Delete have a readable red in Night, and the usual one in every l
   expect(red).not.toBe(c.link);
   expect(parseInt(red.slice(1, 3), 16)).toBeGreaterThan(parseInt(red.slice(5), 16) + 60);
   for (const on of [c.page, c.surface, c.panel, c.wash]) expect(readablePair(red, on)).toBe(true);
-  expect(danger(STANDARD_LOOK)).toBe(STANDARD_LOOK.colors.link);
+  expect(danger(STANDARD_LOOK)).toBe('#c2185b');
   // No red can be read on it: the link colour, which was checked.
   const grey = withChanges(NIGHT_LOOK, { colors: { surface: '#7a7a7a', link: '#000000' } });
   expect(danger(grey)).toBe('#000000');

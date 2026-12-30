@@ -1,4 +1,4 @@
-/* Design tokens: DESIGN.md ("Halftone Window") mapped by docs/REDESIGN.md.
+/* Design tokens: DESIGN.md ("Oats") mapped by docs/REDESIGN.md.
    Never hard-code a colour, font, radius or spacing value outside :root.
    Brand (--pink), accent (--hot) and shadow depth (--sk) are overridden at
    runtime by Settings → Appearance (src/app/theme.ts) on <html>. */
@@ -6,54 +6,54 @@
   color-scheme: light;
 
   /* colour (DESIGN.md › colors) */
-  --pink: #f48ca8;          /* brand field: page heads, open/hovered rows */
-  --pink-deep: #d6336c;     /* halftone dots on pink only, never text */
-  --pink-wash: #fff3f6;     /* focused input, active transcript line, current model */
-  --hot: #ff4e7e;           /* the one accent: one primary action, REC lamp, focus */
-  --on-hot: #000000;        /* text on --hot (theme.ts flips it for dark accents) */
-  --berry: #c2185b;         /* accent as text on paper/panel: timestamps, links */
-  --danger: var(--berry);   /* errors and Delete; a look with links in another colour brings its own (look.ts) */
-  --ink: #000000;
+  --pink: #e5eacd;          /* brand field: page heads, open/hovered rows */
+  --pink-deep: #b2c248;     /* dots on the brand field, never text */
+  --pink-wash: #f2f6e1;     /* focused input, active transcript line, current model */
+  --hot: #5b6f00;           /* the one accent: one primary action, REC lamp, focus */
+  --on-hot: #ffffff;        /* text on --hot (theme.ts flips it for light accents) */
+  --berry: #5b6f00;         /* accent as text on paper/panel: timestamps, links */
+  --danger: #c2185b;        /* errors and Delete; a look with links in another colour brings its own (look.ts) */
+  --ink: #292929;
   --paper: #ffffff;
-  --panel: #eeedef;         /* grey windows, tool-screen heads, table heads */
-  --mute: #5c5a60;          /* secondary text on paper/panel only */
-  --faint: #8a8790;         /* placeholders, disabled */
-  --rule: #d6d3d9;          /* rows inside windows, desk dot grid */
-  --rule-deep: #c9c6cc;     /* halftone on panel, waveform rest */
-  --ink-soft: #d8d6db;      /* secondary text on ink */
+  --panel: #eaebe5;         /* oat windows, tool-screen heads, table heads */
+  --mute: #4e4d4b;          /* secondary text on paper/panel */
+  --faint: #5c5a4e;         /* placeholders, disabled */
+  --rule: #d5d5d2;          /* rows inside windows */
+  --rule-deep: #d5d5d2;     /* waveform rest */
+  --ink-soft: #4e4d4b;      /* secondary text on the title bar */
 
   /* one name per job: a look (src/app/look.ts) may give each its own colour.
      --ink is text and --paper is a surface, never a dark fill or light text */
-  --page: #ffffff;          /* behind everything */
+  --page: #f7f7f2;          /* behind everything */
   --field: #ffffff;         /* inside of inputs and lists */
-  --field-line: #000000;    /* their frame */
-  --frame: #000000;         /* every other frame */
-  --shadow: #000000;
-  --bar: #000000;           /* title bars, footer, recording room */
-  --on-bar: #ffffff;
-  --bar-mark: #f48ca8;      /* marks and small labels on --bar and --selected */
-  --bar-line: #ffffff;      /* frames of controls on --bar */
-  --selected: #000000;      /* active tab, chosen card */
-  --on-selected: #ffffff;
-  --button: #000000;        /* the strong button, a ticked box */
+  --field-line: #d5d5d2;    /* their frame */
+  --frame: #d5d5d2;         /* every other frame */
+  --shadow: #292929;
+  --bar: #ffffff;           /* title bars, footer, recording room */
+  --on-bar: #292929;
+  --bar-mark: #5b6f00;      /* marks and small labels on --bar and --selected */
+  --bar-line: #292929;      /* frames of controls on --bar */
+  --selected: #e5eacd;      /* active tab, chosen card */
+  --on-selected: #292929;
+  --button: #5b6f00;        /* the strong button, a ticked box */
   --on-button: #ffffff;
-  --on-brand: #000000;      /* text on --pink */
-  --select-block: #000000;  /* behind the arrow of a list */
-  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3C/svg%3E");
+  --on-brand: #292929;      /* text on --pink */
+  --select-block: #ffffff;  /* behind the arrow of a list */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23292929' stroke-width='2.2'/%3E%3C/svg%3E");
   /* legacy names still read by components */
   --muted: var(--mute);
   --canvas: var(--paper);
 
   /* type (DESIGN.md › typography) */
-  --font-display: "Archivo Black", "Arial Black", Impact, sans-serif;
+  --font-display: ui-serif, Georgia, "Noto Serif", "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
-  --font-text: var(--font-mono);   /* everything but titles, code and logs */
-  --caps: uppercase;        /* titles and small headings */
-  --display-weight: 400;    /* titles; --display-weight-in where a title inherits it */
-  --weight-semi: 600;
-  --weight-bold: 700;
-  --weight-heavy: 800;
-  --fs-mega: clamp(40px, 6.4vw, 76px);
+  --font-text: "Adwaita Sans", "Segoe UI", "Noto Sans", "Helvetica Neue", system-ui, sans-serif;
+  --caps: none;             /* titles and small headings */
+  --display-weight: 700;    /* titles; --display-weight-in where a title inherits it */
+  --weight-semi: 500;
+  --weight-bold: 600;
+  --weight-heavy: 600;
+  --fs-mega: clamp(32px, 4.4vw, 48px);
   --fs-h1: 30px;
   --fs-h2: 22px;
   --fs-row: 19px;
@@ -74,32 +74,31 @@
   --space-3xl: 32px;
   --space-section: 48px;
 
-  /* shape: square everything; round only for title-bar dots and the REC lamp.
-     A look may round boxes (--corner) and controls (--corner-sm); the -in pair
-     is the inside of their frame */
+  /* shape: rounded cards and controls; round for title-bar dots and the REC lamp.
+     A look may change --corner / --corner-sm; the -in pair is the inside of their frame */
   --radius-dot: 50%;
-  --corner: 0px;
-  --corner-sm: 0px;
+  --corner: 12px;
+  --corner-sm: 8px;
   --corner-in: max(0px, calc(var(--corner) - var(--frame-w)));
   --corner-sm-in: max(0px, calc(var(--corner-sm) - var(--frame-w)));
 
-  /* depth: hard offset ink, never blurred; --sk scales it (Appearance) */
+  /* depth: soft ink shadows; --sk scales them (Appearance) */
   --sk: 1px;
-  --sh-xs: calc(3 * var(--sk)) calc(3 * var(--sk)) 0 var(--shadow);
-  --sh-sm: calc(4 * var(--sk)) calc(4 * var(--sk)) 0 var(--shadow);
-  --sh-md: calc(5 * var(--sk)) calc(5 * var(--sk)) 0 var(--shadow);
-  --sh-lg: calc(7 * var(--sk)) calc(7 * var(--sk)) 0 var(--shadow);
-  --sh-xl: calc(9 * var(--sk)) calc(9 * var(--sk)) 0 var(--shadow);
-  --sh-focus: calc(4 * var(--sk)) calc(4 * var(--sk)) 0 var(--hot);
-  --sh-stop: calc(6 * var(--sk)) calc(6 * var(--sk)) 0 var(--on-bar);
+  --sh-xs: 0 calc(1.5 * var(--sk)) calc(12 * var(--sk)) #29292940;
+  --sh-sm: 0 calc(2 * var(--sk)) calc(16 * var(--sk)) #29292940;
+  --sh-md: 0 calc(2.5 * var(--sk)) calc(20 * var(--sk)) #29292940;
+  --sh-lg: 0 calc(3.5 * var(--sk)) calc(28 * var(--sk)) #29292940;
+  --sh-xl: 0 calc(4.5 * var(--sk)) calc(36 * var(--sk)) #29292940;
+  --sh-focus: 0 0 0 2px var(--hot);
+  --sh-stop: 0 calc(3 * var(--sk)) calc(24 * var(--sk)) #29292940;
 
   /* strokes: a look sets --frame-w; small and thin controls never get heavier */
-  --frame-w: 2px;
-  --small-w: 2px;           /* boxes to tick, spinner */
-  --thin-w: 1.5px;          /* chips, marks, row lines */
-  --edge: 12px;             /* coloured left edge of notices */
-  --edge-sm: 6px;           /* ... of the chosen row */
-  --edge-xs: 4px;           /* ... under the active tab, beside your message */
+  --frame-w: 1px;
+  --small-w: 1px;           /* boxes to tick, spinner */
+  --thin-w: 1px;            /* chips, marks, row lines */
+  --edge: 3px;              /* coloured left edge of notices */
+  --edge-sm: 3px;           /* ... of the chosen row */
+  --edge-xs: 2px;           /* ... under the active tab, beside your message */
   --frame-line: var(--frame-w) solid var(--frame);
   --heavy-line: calc(1.5 * var(--frame-w)) solid var(--frame);
   --field-frame: var(--frame-w) solid var(--field-line);
@@ -121,7 +120,6 @@
 html, body { min-height: 100%; }
 body {
   margin: 0; color: var(--ink); background-color: var(--page);
-  background-image: radial-gradient(var(--rule) 1px, transparent 1.4px); background-size: 14px 14px;
   font: 400 var(--fs-body)/1.6 var(--font-text); font-feature-settings: "calt" 0; -webkit-font-smoothing: antialiased;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
@@ -140,11 +138,11 @@ kbd {
 
 h1, h2, h3 { margin: 0; letter-spacing: 0; }
 h1 {
-  font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-mega); line-height: .86;
+  font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-mega); line-height: 1.12;
   letter-spacing: -.025em; text-transform: var(--caps);
 }
 h2 {
-  font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-h2); line-height: 1;
+  font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-h2); line-height: 1.15;
   letter-spacing: -.01em; text-transform: var(--caps); margin: var(--space-3xl) 0 var(--space-md);
 }
 h3 { font-family: var(--font-text); font-weight: var(--weight-heavy); font-size: var(--fs-h3); line-height: 1.3; }
@@ -320,6 +318,7 @@ button.cell:hover { background: var(--pink); color: var(--on-brand); }
 .btn:active:not(:disabled) { transform: translate(2px, 2px); }
 .btn:disabled {
   color: var(--faint); border-color: var(--faint); cursor: not-allowed;
+  background-color: var(--paper); box-shadow: none;
   background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--rule) 6px 7px);
 }
 .btn-primary { background-color: var(--button); color: var(--on-button); box-shadow: var(--sh-sm); }
@@ -923,6 +922,7 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
 .evtitle { font-weight: var(--weight-heavy); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .evgo { display: flex; align-items: center; padding: 0 var(--space-md); border-left: var(--frame-line); background: var(--hot); color: var(--on-hot); font-weight: var(--weight-heavy); }
 .recent { margin-top: var(--space-md); }
+.recent .card.empty { margin-top: var(--space-md); }
 .pill-actions { background: var(--pink-wash); }
 
 /* ---------- library ---------- */
@@ -1342,12 +1342,13 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
 .nt-live-title { font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-row); text-transform: var(--caps); }
 .nt-live-timer { font-family: var(--font-display); font-weight: var(--display-weight); font-size: var(--fs-h2); font-variant-numeric: tabular-nums; color: var(--bar-mark); }
 .nt-live-meter { flex: 0 1 240px; min-width: 160px; }
-.nt-cli-tip { padding: 0; margin-bottom: var(--space-2xl); }
-.nt-cli-tip > summary.card-title { margin: 0; cursor: pointer; list-style: none; }
+.nt-cli-tip { margin-bottom: var(--space-2xl); }
+.nt-cli-tip > summary.card-title { cursor: pointer; list-style: none; }
 .nt-cli-tip > summary.card-title::-webkit-details-marker { display: none; }
 .nt-cli-tip > summary.card-title::after { content: "+"; margin-left: auto; font-weight: var(--weight-heavy); }
 .nt-cli-tip[open] > summary.card-title::after { content: "−"; }
-.nt-cli-body { padding: var(--space-md) var(--space-xl); }
+.nt-cli-tip:not([open]) > summary.card-title { margin-bottom: calc(-1 * var(--space-lg)); }
+.nt-cli-body { padding: 0; }
 .nt-workspace { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); gap: var(--space-2xl); align-items: start; }
 .nt-list-col, .nt-reader-col { margin-bottom: 0; min-width: 0; }
 .nt-search { margin-bottom: var(--space-md); }
@@ -1439,6 +1440,7 @@ details.tier-card[open] > summary .muted, section.tier-card > .tier-head .muted 
   .card { padding: var(--space-md) var(--space-lg); }
   .card > strong:first-child, .card > .model-title:first-child, .card > .card-title:first-child { margin: calc(-1 * var(--space-md)) calc(-1 * var(--space-lg)) var(--space-md); }
   .collapsible:has(> .collapse-body[hidden]) > .model-title:first-child { margin-bottom: calc(-1 * var(--space-md)); }
+  .nt-cli-tip:not([open]) > summary.card-title { margin-bottom: calc(-1 * var(--space-md)); }
   .start-bar, .card > .start-bar:last-child { margin: var(--space-lg) calc(-1 * var(--space-lg)) calc(-1 * var(--space-md)); padding: var(--space-md) var(--space-lg); }
   .transcript-search { margin: 0 calc(-1 * var(--space-lg)); padding: var(--space-sm) var(--space-lg); top: 0; }
   .section-nav { top: 0; }
@@ -1526,7 +1528,7 @@ input[type="color"], .wrap-n, .agenda-n, .look-option, .look-pick, .look-save { 
 .spinner { border-radius: min(var(--corner-sm), 6px); }
 .card > strong:first-child, .card > .model-title:first-child, .card > .card-title:first-child, details.tier-card > summary,
 section.tier-card > .tier-head { border-radius: var(--corner-in) var(--corner-in) 0 0; }
-.collapsible:has(> .collapse-body[hidden]) > .model-title:first-child, details.tier-card:not([open]) > summary { border-radius: var(--corner-in); }
+.collapsible:has(> .collapse-body[hidden]) > .model-title:first-child, details.tier-card:not([open]) > summary, .nt-cli-tip:not([open]) > summary.card-title { border-radius: var(--corner-in); }
 .card > .start-bar:last-child, .card-foot:last-child, .chat-foot { border-radius: 0 0 var(--corner-in) var(--corner-in); }
 .meeting-item .chev { border-radius: 0 var(--corner-in) var(--corner-in) 0; }
 .evtime { border-radius: var(--corner-sm-in) 0 0 var(--corner-sm-in); } .evgo { border-radius: 0 var(--corner-sm-in) var(--corner-sm-in) 0; }

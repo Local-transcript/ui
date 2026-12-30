@@ -16,6 +16,15 @@ export interface Appearance {
 }
 
 export const DEFAULT_APPEARANCE: Appearance = {
+  brand: '#e5eacd',
+  accent: '#5b6f00',
+  depth: 1,
+  halftone: false,
+  motion: true,
+};
+
+/** The previous Halftone default; a stored copy of it now means the standard look. */
+export const OLD_HALFTONE_APPEARANCE: Appearance = {
   brand: '#f48ca8',
   accent: '#ff4e7e',
   depth: 1,
@@ -24,6 +33,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 };
 
 export const BRAND_SWATCHES: ReadonlyArray<[string, string]> = [
+  ['#e5eacd', 'Oat'],
   ['#f48ca8', 'Pink'],
   ['#ffd23f', 'Sunflower'],
   ['#9fd3ff', 'Sky'],
@@ -33,6 +43,7 @@ export const BRAND_SWATCHES: ReadonlyArray<[string, string]> = [
 ];
 
 export const ACCENT_SWATCHES: ReadonlyArray<[string, string]> = [
+  ['#5b6f00', 'Olive'],
   ['#ff4e7e', 'Hot pink'],
   ['#ff6a3d', 'Orange'],
   ['#2f6bff', 'Blue'],
@@ -42,6 +53,7 @@ export const ACCENT_SWATCHES: ReadonlyArray<[string, string]> = [
 ];
 
 export const PRESETS: ReadonlyArray<{ name: string; brand: string; accent: string }> = [
+  { name: 'Granola', brand: '#e5eacd', accent: '#5b6f00' },
   { name: 'Halftone', brand: '#f48ca8', accent: '#ff4e7e' },
   { name: 'Sunflower', brand: '#ffd23f', accent: '#ff6a3d' },
   { name: 'Harbour', brand: '#9fd3ff', accent: '#2f6bff' },
@@ -93,11 +105,25 @@ export function readablePair(text: string, background: string, needed = 4.5): bo
   return contrast(text, background) >= needed;
 }
 
+/** Dots made from a brand colour: 38 % darker, or less until the text over them can be read. */
+export function dotsFromBrand(brand: string, onBrand = '#292929'): string {
+  if (brand === DEFAULT_APPEARANCE.brand) return '#b2c248';
+  for (let share = 0.38; share >= 0; share -= 0.038) {
+    const dots = mix(brand, 0, share);
+    if (readablePair(onBrand, dots)) return dots;
+  }
+  return brand;
+}
+
 /** The text colour (black or white) with the best contrast on `hex`, and its ratio. */
 export function textOn(hex: string): { color: '#000000' | '#ffffff'; ratio: number } {
   const onBlack = contrast(hex, '#000000');
   const onWhite = contrast(hex, '#ffffff');
   return onBlack >= onWhite ? { color: '#000000', ratio: onBlack } : { color: '#ffffff', ratio: onWhite };
+}
+
+function sameAppearance(a: Appearance, b: Appearance): boolean {
+  return a.brand === b.brand && a.accent === b.accent && a.depth === b.depth && a.halftone === b.halftone && a.motion === b.motion;
 }
 
 /** Runtime values retained for an older core, and for the pre-look settings UI. */
@@ -106,8 +132,8 @@ export function themeVars(a: Appearance): Record<string, string> {
   const isDefault = brand === DEFAULT_APPEARANCE.brand;
   return {
     '--pink': brand,
-    '--pink-deep': isDefault ? '#d6336c' : mix(brand, 0, 0.38),
-    '--pink-wash': isDefault ? '#fff3f6' : mix(brand, 255, 0.9),
+    '--pink-deep': dotsFromBrand(brand),
+    '--pink-wash': isDefault ? '#f2f6e1' : mix(brand, 255, 0.9),
     '--hot': a.accent.toLowerCase(),
     '--on-hot': textOn(a.accent).color,
     '--sk': `${a.depth}px`,
@@ -124,13 +150,14 @@ export function applyAppearance(a: Appearance, root: HTMLElement = document.docu
 export function normalizeAppearance(raw: unknown): Appearance {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Partial<Appearance>;
   const depth = typeof v.depth === 'number' && Number.isFinite(v.depth) ? Math.min(2, Math.max(0, v.depth)) : 1;
-  return {
+  const next: Appearance = {
     brand: typeof v.brand === 'string' && isHex(v.brand) ? v.brand.toLowerCase() : DEFAULT_APPEARANCE.brand,
     accent: typeof v.accent === 'string' && isHex(v.accent) ? v.accent.toLowerCase() : DEFAULT_APPEARANCE.accent,
     depth,
-    halftone: v.halftone !== false,
+    halftone: typeof v.halftone === 'boolean' ? v.halftone : DEFAULT_APPEARANCE.halftone,
     motion: v.motion !== false,
   };
+  return sameAppearance(next, OLD_HALFTONE_APPEARANCE) ? { ...DEFAULT_APPEARANCE } : next;
 }
 
 export function loadAppearance(): Appearance {

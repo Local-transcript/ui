@@ -134,7 +134,7 @@ test('with Night on, the older controls show Night and change only what is touch
 
   await page.getByRole('button', { name: 'Reset to the standard look' }).click();
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
-  await expect(page.getByLabel('Accent colour hex')).toHaveValue('#ff4e7e');
+  await expect(page.getByLabel('Accent colour hex')).toHaveValue('#5b6f00');
   expect(core.lookState!.id).toBe('standard');
   expect(core.settings.appearance).toContain('#ffd23f');
 });
@@ -182,8 +182,11 @@ for (const [name, copy, dark] of [
     await page.addInitScript((text) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('look-copy', text); sessionStorage.setItem('seeded', '1'); } }, copy);
     await page.goto('/');
     const html = page.locator('html');
-    await expect(page.locator('body')).toHaveCSS('background-color', dark ? 'rgb(11, 12, 14)' : 'rgb(255, 255, 255)');
-    expect(await html.evaluate((el) => [el.className, el.style.length > 0])).toEqual([dark ? expect.stringContaining('no-dots') : '', dark]);
+    await expect(page.locator('body')).toHaveCSS('background-color', dark ? 'rgb(11, 12, 14)' : 'rgb(247, 247, 242)');
+    expect(await html.evaluate((el) => [el.className, el.style.length > 0])).toEqual([
+      dark ? expect.stringContaining('no-dots') : expect.stringContaining('quiet-bar'),
+      dark,
+    ]);
     await expect(page.locator('.topbar')).toHaveCount(0);
     await expect(page.locator('#root')).toHaveText(''); // and no message this early
     // The core's look wins as soon as it is there, and is kept for the next start.
@@ -225,7 +228,7 @@ test('switched off on purpose: the chat does not ask, Connect says so and leaves
   const core = lookCore();
   core.lookSwitch = false;
   await show(page, { name: 'Home', path: '/#/settings/chat' }, core);
-  const box = page.getByRole('checkbox', { name: 'Let Claude Code change the look' });
+  const box = page.getByRole('checkbox', { name: /Let (Claude Code|your agent) change the look/ });
   await expect(box).not.toBeChecked();
   await nav(page, 'Chat').click();
   await expect(panel(page).getByText('Look changes are switched off. You can switch them on in Settings, Chat.')).toBeVisible();

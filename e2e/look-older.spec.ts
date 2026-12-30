@@ -29,7 +29,7 @@ test('an older core: no Look section, the older colours work and stay', async ({
   await page.reload();
   await expect.poll(() => css(page, '--pink')).toBe('#9fd3ff');
   await page.keyboard.press('Control+Shift+L');
-  await expect.poll(() => css(page, '--pink')).toBe('#f48ca8');
+  await expect.poll(() => css(page, '--pink')).toBe('#e5eacd');
   expect(errors).toEqual([]);
 });
 

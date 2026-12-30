@@ -139,6 +139,21 @@ export async function installShell(page: Page, core: FakeCore, events: () => unk
         if (cmd === 'core_call_raw') return options?.headers?.['x-method'] === 'recordings.read' ? tone(4) : new ArrayBuffer(0);
         if (cmd === 'native_system_info') return { os: 'linux', osVersion: '1', arch: 'x86_64', cpus: 8, memoryBytes: 16e9, freeDiskBytes: 6e10, appVersion: '1.0.0' };
         if (cmd === 'native_logs') return ['10:12:00 started', '10:12:01 core ready'];
+        // Desktop exports: the shell writes Downloads and returns the path.
+        if (cmd === 'native_export_file') {
+          const name = decodeURIComponent(options?.headers?.['x-file-name'] ?? '');
+          const bytes = args as unknown as Uint8Array;
+          const bag = window as unknown as { __exports?: { name: string; bytes: number; head: string }[]; __revealed?: string[] };
+          bag.__exports = bag.__exports ?? [];
+          bag.__exports.push({ name, bytes: bytes.length, head: new TextDecoder().decode(bytes.slice(0, 80)) });
+          return `/home/me/Downloads/${name}`;
+        }
+        if (cmd === 'native_reveal_export') {
+          const bag = window as unknown as { __revealed?: string[] };
+          bag.__revealed = bag.__revealed ?? [];
+          bag.__revealed.push((args as unknown as { path: string }).path);
+          return null;
+        }
         // The folder dialog: a test sets the folder the owner picks (`window.__pickFolder`).
         if (cmd === 'native_pick_folder') return (window as unknown as { __pickFolder?: string | null }).__pickFolder ?? null;
         if (cmd !== 'core_call') return null;

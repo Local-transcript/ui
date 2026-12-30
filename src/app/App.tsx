@@ -39,9 +39,9 @@ export function useShortcuts(): ReturnType<typeof shortcuts> {
   return useMemo(() => JSON.parse(raw) as ReturnType<typeof shortcuts>, [raw]);
 }
 
-// Layout per DESIGN.md (Halftone Window): dotted desk → nav window (wordmark,
+// Layout per DESIGN.md (Oats): cream desk → nav window (wordmark,
 // Home / Library / Settings / Chat, background-run cells, model status, theme, REC /
-// Record) → content (with the chat beside it) → footer. Setup is full-screen; the recording room is ink.
+// Record) → content (with the chat beside it) → footer. Setup is full-screen; the recording room is light.
 function Shell(): React.JSX.Element {
   const {
     route, go, recordingState, modelMeta, remoteAsrConfig, updateInfo, txStage, txProgress, meetings, pauseRecording, resumeRecording,

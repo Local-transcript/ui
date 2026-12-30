@@ -33,10 +33,10 @@ describe('what one control changes', () => {
     for (const brand of ['#9fd3ff', '#c4b0ff', '#ffb38a', '#000000', '#101828', '#4a4a4a', '#777777', '#808080', '#c2185b', '#9fd3ff', '#ffffff', '#ffd23f']) {
       const [old, now] = [look.colors, (look = after(look, { brand })).colors];
       expect([brand, readablePair(now.onBrand, now.brand), readablePair(now.onBrand, now.dots), readablePair(now.barMark, now.bar)]).toEqual([brand, true, true, true]);
-      expect(now.wash === old.wash || contrast(now.faint, now.wash) > contrast(now.faint, old.wash)).toBe(true);
+      expect(now.wash === old.wash || contrast(now.faint, now.wash) >= contrast(now.faint, old.wash) || readablePair(now.faint, now.wash)).toBe(true);
     }
-    // Only the mark on title bars stays behind: black could not be one, so it was no longer made from the brand colour.
-    expect(after(look, { brand: DEFAULT_APPEARANCE.brand })).toEqual({ ...STANDARD_LOOK, colors: { ...STANDARD_LOOK.colors, barMark: '#ffb38a' } });
+    // Black stayed on the oat brand: it can still be read there. The olive mark stayed: peach could not be a mark on the white bar.
+    expect(after(look, { brand: DEFAULT_APPEARANCE.brand })).toEqual({ ...STANDARD_LOOK, colors: { ...STANDARD_LOOK.colors, onBrand: '#000000' } });
   });
 });
 

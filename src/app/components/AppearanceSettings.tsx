@@ -95,7 +95,7 @@ export function AppearanceSettings(): React.JSX.Element {
         </label>
         <div className="btn-row">
           <button type="button" className="btn" onClick={() => (active ? void restoreStandardLook() : update({ ...DEFAULT_APPEARANCE }))}>
-            {active ? 'Reset to the standard look' : 'Reset to Halftone'}
+            Reset to the standard look
           </button>
         </div>
       </section>

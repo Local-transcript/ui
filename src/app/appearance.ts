@@ -9,7 +9,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { errorText } from '../platform/agent';
 import { isCoreApp } from '../platform/core';
 import { activeLook, applyLook, drawAnswer, fromAppearance, isUnread, lookApi, STANDARD_COLOURS, watchLook, type Look, type LookChanges } from './look';
-import { contrast, loadAppearance, mix, readablePair, saveAppearance, textOn, type Appearance } from './theme';
+import { contrast, dotsFromBrand, loadAppearance, mix, readablePair, saveAppearance, textOn, type Appearance } from './theme';
 
 /** A look as the five controls show it. */
 export function shownBy(look: Look): Appearance {
@@ -30,9 +30,8 @@ const textFor = (background: string, text: string, before: string): string =>
 const steps = (from: number, to: number): number[] => Array.from({ length: 11 }, (_, i) => from + ((to - from) * i) / 10);
 
 /** Dots made from a brand colour: 38 % darker, or less when the text over them could not be read. */
-function dotsOf(brand: string): string {
-  if (brand === STANDARD_COLOURS.brand) return STANDARD_COLOURS.dots;
-  return steps(0.38, 0).map((share) => mix(brand, 0, share)).find((dots) => readablePair(textOn(brand).color, dots)) ?? brand;
+function dotsOf(brand: string, onBrand?: string): string {
+  return dotsFromBrand(brand, onBrand);
 }
 
 /** The light tint of a brand colour, 90 % to 100 % towards white. */
@@ -63,7 +62,7 @@ export function changesFor(patch: Partial<Appearance>, look: Look): LookChanges 
     colors.brand = brand;
     colors.onBrand = textFor(brand, c.onBrand, c.brand);
     // Only where the look's own values were made from its brand colour.
-    if (c.dots === dotsOf(c.brand) || c.dots === mix(c.brand, 0, 0.38)) colors.dots = dotsOf(brand);
+    if (c.dots === dotsOf(c.brand, c.onBrand) || c.dots === mix(c.brand, 0, 0.38)) colors.dots = dotsOf(brand, colors.onBrand);
     colors.wash = washFor(brand, c) ?? c.wash;
     if (c.barMark === c.brand && readablePair(brand, c.bar) && readablePair(brand, c.selected)) colors.barMark = brand;
   }
